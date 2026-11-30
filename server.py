@@ -41,7 +41,6 @@ import repo                                            # noqa: E402  台账唯�
 import auth                                            # noqa: E402  登录会话（2026-10-23）
 import users as U                                      # noqa: E402  用户与权限分配（2026-10-23）
 import notices as N
-import node_requests as NR                                    # noqa: E402  站内通知（2026-10-23）
 import company_requests as CQ                                 # noqa: E402  删企业申请（2026-11-10）
 import audit_log as AL                                       # noqa: E402  操作日志（2026-11-10）
 from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
@@ -53,7 +52,7 @@ from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
 #   ⚠️ 容器里必须绑 0.0.0.0，否则宿主机转发进来的请求进不来。
 PORT = int(os.environ.get("APP_PORT") or os.environ.get("PORT") or 8771)
 HOST = os.environ.get("APP_HOST") or "127.0.0.1"
-APP_VERSION = "1.2.204"
+APP_VERSION = "1.2.205"
 # 进程启动时间（2026-11-16，healthz 返回）：用来判断「代码改了但服务没重启」。
 # 实测事故：进程 10:47 启动、server.py 11:39 修改 → 导出仍然是 0 行，
 # 而版本号两边都是 1.2.15，看不出差别。比对「启动时间 vs server.py 的 mtime」即可。
@@ -2435,6 +2434,11 @@ def api_add_receivable(data: dict) -> dict:
         amt = Decimal(str(data["amount"])) if str(data.get("amount", "")).strip() else Decimal("0")
     except Exception as e:
         return {"ok": False, "error": f"格式错误: {e}"}
+    # 2026-11-30 用户口径：节点金额不许为负。`api_update_receivable` 早就拦了，
+    # **新增这条路原来没拦** —— 图 6/7 那个 ¥-11,000 的进度款就是这么进来的。
+    # 注意：收款明细（node_payment）的负数仍允许，那是红冲/退款，不是这里。
+    if amt < 0:
+        return {"ok": False, "error": "金额不能为负数"}
     import csv as _csv
     # 2026-10-30：写到合同所在的库目录（手动建的合同落在「手工登记」库），
     # 不写池根 —— 池根在库模式下没有对应容器。
@@ -2470,8 +2474,10 @@ def api_add_receivable(data: dict) -> dict:
         # 而明细表里一条记录都没有（2026-11-13 清理时发现，润达池/晨越池两处都有）。
         paid = Decimal("0")
         status = L.derive_node_status(due, amt, paid)
+        # 2026-11-30：进度款自动编号（进度款1 / 进度款2 …），其它类型原样返回
+        _desc_final = _node_auto_number(rows, _ref_guess, str(data.get("desc", "")))
         new_row = {"node_id": nid, "contract_id": data["contract_id"],
-                   "desc": str(data.get("desc", "")), "amount": f"{amt:.2f}",
+                   "desc": _desc_final, "amount": f"{amt:.2f}",
                    # 2026-11-04：界面新增的节点标 manual —— 合同「开票笔数」按
                    # 「源表值 + manual 节点数」算，导入生成的「合同款」不算。
                    "source": "manual",
@@ -2487,6 +2493,40 @@ def api_add_receivable(data: dict) -> dict:
 
 # 2026-11-25 用户口径：「尾款」改叫「结算」；**一个项目（合同）里预付款、结算各只能有一个**。
 NODE_SINGLE_KINDS = ("预付款", "结算")
+
+# 2026-11-30 用户口径：进度款可以有多笔，自动编号「进度款1 / 进度款2 / 进度款3」。
+# 只在**新增**时编号 —— 编辑/改名不重编，否则改一次金额就把编号改掉了。
+_NODE_AUTO_NUM_KINDS = ("进度款",)
+
+
+def _node_auto_number(rows, ref, desc) -> str:
+    """新增节点时给可重复的类型自动加序号。其它类型原样返回。
+
+    规则（2026-11-30 用户口径「从 1 开始叠加」）：
+        下一个序号 = max(本合同该类节点**条数**, 已有最大编号) + 1
+    · 两条都没编号的「进度款」→ 下一条是「进度款3」（按条数走，符合"第 3 笔"）
+    · 已有「进度款1/2/5」→ 下一条是「进度款6」（按最大编号走，绝不复用）
+    · 一条都没有 → 「进度款1」
+    只认 contract_ref 归户的行（两池同编号，按编号数会串）。
+    """
+    s = str(desc or "").strip()
+    if s not in _NODE_AUTO_NUM_KINDS:
+        return s
+    r0 = str(ref or "")
+    cnt = 0
+    top = 0
+    for r in rows or []:
+        if str(r.get("contract_ref") or "") != r0:
+            continue
+        d = str(r.get("desc") or "").strip()
+        if d == s:
+            cnt += 1
+            continue
+        m = re.fullmatch(re.escape(s) + r"(\d+)", d)
+        if m:
+            cnt += 1
+            top = max(top, int(m.group(1)))
+    return f"{s}{max(cnt, top) + 1}"
 
 
 def _node_single_kind(desc) -> str:
@@ -3348,87 +3388,10 @@ def _reviewers(company_id: str = "") -> list[dict]:
     return out
 
 
-def _notify_reviewers(req: dict) -> int:
-    who = str(req.get("requester_name") or "")
-    title = f"节点变更待审核：{str(req.get('contract_name') or req.get('contract_id'))[:24]}"
-    body = (f"{who} 提交了节点变更，共 {len(json.loads(req.get('nodes_json') or '[]'))} 个节点，"
-            f"请在左侧铃铛里同意或拒绝。")
-    n = 0
-    for u in _reviewers(str(req.get("company_id") or "")):
-        try:
-            # request_id 放 link 里（notices 表没有 extra 列）：link = "req:<id>"
-            N.add(str(u.get("user_id") or ""), title, body, kind="node_req",
-                  link="contract:" + str(req.get("contract_id") or ""))
-            n += 1
-        except Exception:
-            pass
-    return n
-
-
-def api_node_requests(q: dict | None = None) -> dict:
-    """GET /api/node_requests —— 审核人看全部，发起人看自己的。"""
-    me = auth.get_request_user() or {}
-    rows = NR.load()
-    my_cid = str(me.get("company_id") or "")
-    if me.get("role") != U.ROLE_SUPER:
-        # 2026-11-10：非超管先按企业圈一遍 —— 经营部/领导原来能翻到别家企业的申请
-        rows = [r for r in rows
-                if str(r.get("company_id") or "") == my_cid and my_cid != ""]
-        if me.get("role") not in U.SEE_ALL_ROLES:
-            rows = [r for r in rows if str(r.get("requester_id")) == str(me.get("user_id"))]
-    rows = rows[-200:]
-    for r in rows:
-        try:
-            r["nodes"] = json.loads(r.get("nodes_json") or "[]")
-        except Exception:
-            r["nodes"] = []
-        r.pop("nodes_json", None)
-    return {"ok": True, "requests": list(reversed(rows)),
-            "pending": sum(1 for r in rows if r.get("status") == NR.ST_PENDING),
-            "can_review": me.get("role") in U.SEE_ALL_ROLES}
-
-
-def api_node_request_review(data: dict) -> dict:
-    """POST /api/node_request_review {request_id, approve: true/false}"""
-    me = auth.get_request_user() or {}
-    if me.get("role") not in U.SEE_ALL_ROLES:
-        return {"ok": False, "error": "只有经营部/超级管理员可以审核节点变更"}
-    rid = str(data.get("request_id") or "").strip()
-    approve = bool(data.get("approve"))
-    req = NR.get(rid)
-    if not req:
-        return {"ok": False, "error": "申请不存在"}
-    # 2026-11-10 企业隔离：非超管只能审本企业的申请（否则能看到 id 就能批别家）
-    if me.get("role") != U.ROLE_SUPER:
-        my_cid = str(me.get("company_id") or "")
-        if not my_cid or str(req.get("company_id") or "") != my_cid:
-            return {"ok": False, "error": "申请不存在"}
-    if req.get("status") != NR.ST_PENDING:
-        return {"ok": False, "error": "这条申请已经处理过了"}
-
-    if approve:
-        nodes = json.loads(req.get("nodes_json") or "[]")
-        res = api_add_nodes_batch({"pool": req.get("pool"),
-                                   "contract_id": req.get("contract_id"),
-                                   "nodes": nodes, "sync": 1})
-        if not res.get("ok"):
-            return {"ok": False, "error": res.get("error") or "同步节点失败，未通过"}
-
-    row = NR.update(rid, status=(NR.ST_APPROVED if approve else NR.ST_REJECTED),
-                    reviewer_id=str(me.get("user_id") or ""),
-                    reviewer_name=str(me.get("name") or me.get("owner_key") or ""),
-                    reviewed_at=NR._now(), note=str(data.get("note") or ""))
-    # 通知发起人
-    try:
-        N.add(str(req.get("requester_id") or ""),
-              ("节点变更已通过" if approve else "节点变更被拒绝"),
-              f"{row.get('reviewer_name')} {'已同意' if approve else '已拒绝'} "
-              f"{str(req.get('contract_name') or req.get('contract_id'))[:24]} 的节点变更。",
-              kind="node_res", link="contract:" + str(req.get("contract_id") or ""))
-    except Exception:
-        pass
-    return {"ok": True, "status": row.get("status"),
-            "reviewer_name": row.get("reviewer_name")}
+# 2026-11-30：节点审核**死链路**整体删除（`_notify_reviewers` / `api_node_requests` /
+# `api_node_request_review` 与对应两条路由）。2026-11-19 审核流本已下线、前端铃铛早就不调
+# 这两个接口，`node_request` 表恒空 —— 留着只会让人以为系统还有审批环节。
+# 表结构与 `scripts/node_requests.py` 保留（历史数据/回滚用），运行时不再 import。
 
 
 def api_add_nodes_batch(data: dict) -> dict:
@@ -4315,17 +4278,6 @@ def _ext_col_keys(table: str, ledger_dir: Path | None = None) -> list[str]:
     return keys
 
 
-def _ext_key_for_label(label: str, ledger_dir: Path | None = None) -> str:
-    """源表头原文 → 已注册的动态列 key（找不到返回空串）。"""
-    s = str(label or "").strip()
-    if not s:
-        return ""
-    for it in L.ext_cols_of("contracts", ledger_dir):
-        if str(it.get("label", "") or "") == s:
-            return str(it.get("key", "") or "")
-    return ""
-
-
 def _ext_keys_set(table: str, ledger_dir: Path | None = None) -> set[str]:
     """某张表已注册的动态列 key 集合（供「写回白名单」判定）。"""
     return set(_ext_col_keys(table, ledger_dir))
@@ -4667,14 +4619,6 @@ def _guard_last_super(uid: str, new_role: str | None = None,
     if _active_super_count(exclude_uid=uid) > 0:
         return None                                  # 还有别的超管兜底
     return {"ok": False, "error": LAST_SUPER_ERR}
-
-
-def _require_super() -> dict | None:
-    """「系统与设置」相关操作只允许**超级管理员**（2026-10-23 用户口径）。"""
-    me = auth.get_request_user()
-    if not me or me.get("role") not in U.SYSTEM_ROLES:
-        return {"ok": False, "error": "只有超级管理员可以进入系统与设置"}
-    return None
 
 
 def _default_company_id() -> str:
@@ -6093,29 +6037,6 @@ def _attach_unlink(cid: str, fname: str, pool: str = "") -> bool:
         return ok
     except Exception:
         return False
-    # 以下为本地时代的旧实现，保留说明用，不再执行
-
-
-def _attach_unlink_local(cid: str, fname: str) -> bool:
-    """删除附件实体文件。**只允许删 附件/<档案键>/ 目录内的文件**（越界一律不动，
-    防 `..` 逃逸误删项目外文件）。回是否真删掉。"""
-    if not fname:
-        return False
-    base = ATTACH_DIR.resolve()
-    p = _attach_path(cid, _attach_safe_name(fname))
-    try:
-        rp = p.resolve()
-    except Exception:
-        return False
-    if rp != base and base not in rp.parents:          # 必须落在 附件/ 之内
-        return False
-    if rp.is_file():
-        try:
-            rp.unlink()
-            return True
-        except Exception:
-            return False
-    return False
 
 
 def api_attachment_upload(data: dict) -> dict:
@@ -7386,46 +7307,9 @@ def _df_fmt(v: float, rate: bool = False, use_wan: bool = False) -> str:
     return f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}"
 
 
-def _queue_table() -> tuple[list[str], list[dict]]:
-    """导入表的表头与内容（催收队列快照）。快照缺失时返回空表。"""
-    import collection_queue as CQ
-    d = CQ.load_queue()
-    cols = list(d.get("columns") or [])
-    rows = [dict(zip(cols, r)) for r in (d.get("rows") or [])]
-    return cols, rows
-
-
-def _queue_table_scope(scope: str) -> tuple[list[str], list[dict]]:
-    """驾驶舱筛选用的表：按统计口径取**对应池的实时投影**。
-
-    2026-10-28 修的坑：原来固定读 `台账/催收队列.csv`（池根快照）。数据按工作表进库之后
-    那个文件是空的（有表头 0 行）→ 驾驶舱 15 个筛选框全部 `values=[]`，而且所有合同都被判成
-    「导入表里没有同名项目」（实测 528/528 unmatched）。这跟 2026-10-23「催收队列读池根变空」
-    是同一个病根，`/api/collection_queue` 当时改成了实时投影，**驾驶舱这处漏了**。
-
-    口径对齐 `_ledger_for_scope`：all=两池合并 / ledger=润达池 / main=晨越池，
-    这样筛选的「分母」和 KPI 的「分子」才是同一批合同。
-    两池都读不到时退回快照，保持老行为（快照里真有数据时仍以它为准）。
-    """
-    s = _norm_scope(scope)
-    pools = ["main"] if s == SCOPE_MAIN else (["ledger"] if s == SCOPE_LEDGER else ["ledger", "main"])
-    cols: list[str] = []
-    rows: list[dict] = []
-    for p in pools:
-        try:
-            q = _pool_queue(p, "") or {}
-        except Exception:
-            q = {}
-        c = list(q.get("columns") or [])
-        if not c:
-            continue
-        if not cols:
-            cols = c
-        for r in (q.get("rows") or []):
-            rows.append(dict(zip(c, r)))
-    if not rows:
-        return _queue_table()
-    return cols, rows
+# 2026-11-30：`_queue_table()` / `_queue_table_scope()` 删除 —— 驾驶舱筛选框后来改成
+# 直接吃 `/api/collection_queue` 的实时投影，这两个函数从 2026-10-28 起就没有调用点
+# （全仓 grep 0 命中，`CQ.load_queue` 也随之只剩模块自身在用）。
 
 
 # 驾驶舱筛选框的展示顺序（2026-10-28 用户口径）：片区/类型是最常用的筛法，必须排最前 ——
@@ -9073,10 +8957,6 @@ def _summary_reason(row: dict, keys: tuple[str, ...] = ("seq", "name", "contract
     return ""
 
 
-def _is_summary_row(row: dict) -> bool:
-    return bool(_summary_reason(row))
-
-
 def _skip(res: dict, line: int, row: dict, reason: str) -> None:
     """记一条「跳过」明细（2026-10-21 用户要求：导入结果必须写明**跳过的是第几行、
     是哪个项目、为什么跳**），同时累加 skipped 计数。
@@ -10612,7 +10492,6 @@ ROUTES_POST = {
     "/api/node_delete": (SCOPE_WRITE, lambda b: api_delete_receivable(b)),
     # 应收节点（2026-10-21）：一次登记多个节点 / 节点「确认收款」+ 合同联动
     "/api/nodes_batch": (SCOPE_WRITE, lambda b: api_add_nodes_batch(b)),
-    "/api/node_request_review": (SCOPE_WRITE, lambda b: api_node_request_review(b)),
     "/api/actions": (SCOPE_WRITE, lambda b: api_append_action(b)),
     "/api/attachment_upload": (SCOPE_WRITE, lambda b: api_attachment_upload(b)),
     "/api/attachment_delete": (SCOPE_WRITE, lambda b: api_attachment_delete(b)),
@@ -10664,7 +10543,6 @@ ROUTES_GET = {
     # 权限分配 / 站内通知（2026-10-23）
     "/api/users": (SCOPE_MANAGE, lambda q: api_users()),
     "/api/companies": (SCOPE_LOGIN, lambda q: api_companies()),
-    "/api/node_requests": (SCOPE_LOGIN, lambda q: api_node_requests(q)),
     "/api/company_requests": (SCOPE_LOGIN, lambda q: api_company_requests(q)),
     "/api/pools": (SCOPE_LOGIN, lambda q: api_pools()),
     "/api/pool_contracts": (SCOPE_LOGIN, lambda q: api_pool_contracts_any(q)),
@@ -10754,24 +10632,6 @@ def _ledger_columns(d) -> list[dict]:
         seen.add(key)
         out.append({"label": lbl, "key": key, "std": std})
     return out
-
-
-def _attach_contract_no(items: list) -> list:
-    """给合同列表补上 contract_no（源表原编号，显示用）。
-
-    2026-11-12：内部键重复时会带 -2 后缀，但界面必须显示原编号。
-    这里一次性查映射，避免改 dataclass 与十几处构造点。
-    """
-    try:
-        import repo_db
-        kv = {str(r["contract_id"]): (r.get("contract_no") or r["contract_id"])
-              for r in repo_db.db.rows("SELECT contract_id, contract_no FROM contract")}
-        for it in items:
-            cid = str(it.get("contract_id") or "")
-            it["contract_no"] = kv.get(cid) or it.get("contract_no") or cid
-    except Exception:
-        pass
-    return items
 
 
 def api_contract_nos() -> dict:

@@ -73,13 +73,3 @@ def update(request_id: str, **fields) -> dict | None:
     hit.update({k: v for k, v in fields.items() if k in COLS})
     _save(rows)
     return hit
-
-
-def latest_for(contract_id: str, pool: str = "", lib: str = "") -> dict | None:
-    """某合同最近一条申请（前端显示 待审核/已通过/已拒绝 用）。"""
-    rows = [r for r in load() if str(r.get("contract_id")) == str(contract_id)]
-    if pool:
-        rows = [r for r in rows if str(r.get("pool")) == pool]
-    if lib:
-        rows = [r for r in rows if str(r.get("lib")) == lib]
-    return rows[-1] if rows else None

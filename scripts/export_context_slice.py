@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ledger import (Ledger, load_ledger, node_is_overdue, node_overdue_days, node_status,
+from ledger import (Ledger, load_ledger, node_is_overdue, node_status,
                     overdue_days_text, resolve_due_date)
 
 

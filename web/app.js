@@ -96,13 +96,9 @@ function unpaidBadge(unpaid) {
  * 不接受系统自造表头）。 */
 const UNPAID_COL_PREFER = ["未收款金额（依据实际投资额）", "未收款金额（依据合同额）", "未收款", "未付"];
 
-/* 枚举字段中文映射（台账存英文码值，界面展示中文） */
-const CONTRACT_STATUS_CN = { ACTIVE: "在管", CLOSED: "已关闭", SETTLED: "已结清" };
-const DISPUTE_CN = { LITIGATION: "诉讼", ARBITRATION: "仲裁" };
-const NODE_STATUS_CN = { NOT_DUE: "未到期", DUE: "已到期", OVERDUE: "逾期", PARTIAL: "部分回款", PAID: "已付清" };
-const contractStatusCn = (s) => CONTRACT_STATUS_CN[s] || (s || "—");
-const disputeCn = (d) => DISPUTE_CN[d] || (d || "—");
-const nodeStatusCn = (s) => NODE_STATUS_CN[s] || (s || "—");
+/* 2026-11-30：`CONTRACT_STATUS_CN` / `DISPUTE_CN` / `NODE_STATUS_CN` 与三个 `*Cn()`
+ * 包装删除 —— 台账早就不存这三个英文码值列（状态由后端下发中文/徽章），
+ * 这三组映射从改版后全仓 0 调用。 */
 
 /* 合同编号「界面显示」转换：CY-0001 → 001（去前缀，不足 3 位补零）。
  * 解析不出纯数字的（历史兜底 CY-R0007、人工输入的 HT-2026-001）原样返回，不猜。
@@ -913,8 +909,6 @@ async function drLoadContracts() {
     const d = await api("/api/contracts?fields=picker");
     const list = Array.isArray(d.contracts) ? d.contracts : [];
     drSetContracts(list, el.value);
-    const tip = $("#dr-tip");
-    if (tip) tip.textContent = "共 " + list.length + " 份合同可选";
   } catch (e) { toast("合同列表加载失败：" + e.message, "err"); }
 }
 
@@ -985,7 +979,6 @@ async function loadOverview() {
     renderAcContractOptions();   // 动作留痕：合同下拉按所选池（#ac-pool）
     // ⚠️ 2026-10-16 CDP 自检发现：老「修改项目状态」卡曾在首屏留空（须先手动切一次池才出现选项）；
     //    现已被「台账修改」模块取代，edBoot() 负责首屏载入第一份合同的可改栏。
-    renderMsContractOptions();   // 兼容旧调用（元素已删，函数自带空守卫）
     edBoot();                    // 台账修改：首屏载入第一个项目的可改栏
   } catch (e) { toast("态势加载失败: " + e.message, "err"); }
 }
@@ -1632,7 +1625,9 @@ const COL = {
     html: (c) => esc(statuteText((c || {}).statute_remaining)),
   },
   // 「节点」单元格由 lgNodeCell 生成（要带池标记，字典里拿不到池），这里只登记列名与类型
-  node: {label: "节点", kind: "list"},
+  // 2026-11-30 用户口径：表头「节点」改叫「开票节点」。**label 必须与 NODE_COL 逐字相同**
+  // （colKindOf 按表头名反查类型，两处不一致 → 这一列丢掉筛选类型、退化成 text）。
+  node: {label: "开票节点", kind: "list"},
 };
 /* 列名 → 条目：源表原名和短名都能查（工作台按短名显示表头，筛选面板按表头反查类型） */
 const COL_BY_LABEL = {};
@@ -1979,6 +1974,10 @@ function tfRender(F, keepTop) {
   // 2026-11-24：innerHTML 重建会让内容高度瞬间塌回表头高度，浏览器顺手把 scrollTop 归零
   // —— 光"不主动归零"没用，必须自己存一份、重建完再放回去，然后按新位置重画窗口。
   const _top = (keepTop && box0) ? box0.scrollTop : 0;
+  // 2026-11-30：横向同理。重建瞬间表宽会塌成几十像素，浏览器把 scrollLeft 夹回 0 ——
+  // 台账 42 栏、整表近 6000px，用户滚到最右边点「开票节点」保存/删除一个节点，回来就被甩到最左边，
+  // 想再点一次又得重新拖到底。存一份，等列宽锁定把表宽撑回来之后再放回去。
+  const _left = (keepTop && box0) ? box0.scrollLeft : 0;
   el.innerHTML = '<thead><tr>' + F.cols.map((c, i) => tfHeadHtml(F, c, i)).join("")
     + `</tr></thead><tbody id="${F.name}-tf-body"></tbody>`;
   if (box0) {
@@ -2007,6 +2006,9 @@ function tfRender(F, keepTop) {
   }
   // 2026-11-23：列宽锁定必须在行渲染完之后做（要量得到真实宽度），见 tfLockWidths。
   if (F.lockW) tfLockWidths(F);
+  // 2026-11-30：横向位置放到**最后**恢复 —— tfLockWidths 写 colgroup 才把表宽撑回来，
+  // 早恢复会被"表还很窄"再夹一次 0，看起来就是"保存节点后进度条跳回最左边"。
+  if (keepTop && box0) box0.scrollLeft = _left;
 }
 /* 表格窗口化（2026-11-19）
  * 只画可视区那几十行，其余用两条占位行撑住滚动条高度。
@@ -2173,6 +2175,8 @@ function tfChips(F, shown, total) {
     tip.textContent = F.tipText ? F.tipText(F, shown, total)
       : (active.length ? `筛选后 ${shown} / ${total} ${F.nounUnit}`
                        : `共 ${total} ${F.nounUnit}`);
+    // 2026-11-30 用户口径：筛选生效时「筛选后 x / y 份合同」要醒目 —— 加深成主色胶囊（样式见 styles.css .tip-on）
+    tip.classList.toggle("tip-on", active.length > 0);
   }
   const box = $(F.chips);
   if (box) {
@@ -2521,7 +2525,6 @@ $("#cq-rebuild").addEventListener("click", async () => {
       tip.textContent = `已重建 ${r.rows} 行` + (r.warning ? `（${r.warning}）` : "");
       toast("催收队列已重建", "ok");
     }
-    ZONE_MAP = null;          // 快照换了 → 首页「片区」列下次刷新时重新对齐（见 wbZoneOf）
     loadCollectionQueue();
   } catch (e) { tip.textContent = e.message; toast(e.message, "err"); }
 });
@@ -3530,32 +3533,9 @@ const F_WB = tfRegister("wb", {
   kindOf: (c) => colKindOf(c), nounUnit: "份合同", winMin: 3000,
 });
 
-/* 片区（所属片区）的唯一出处是「催收队列」快照（源表 `项目收款分析（主表）.xlsx` 的第 15 列）——
- * 台账 contracts.csv **没有**这一列，所以这里只读快照、按**项目名称**对齐，不写任何文件：
- *   项目名称两边都做「去掉所有空白」的归一（与导入时的同名判定同一口径），
- *   实测 237 份合同逐条命中（快照 240 行，其中 3 个重名项目）。
- * 快照不存在 / 没读到 → 整列显示「—」，绝不猜一个片区的写法出来。
- * 源表里「/」是**真实取值**（表示不详，73 行），逐字保留 —— 与催收队列那张表显示一致。 */
-let ZONE_MAP = null;
-const wbNname = (s) => String(s == null ? "" : s).replace(/\s+/g, "");
-async function loadZoneMap() {
-  if (ZONE_MAP) return ZONE_MAP;
-  ZONE_MAP = {};
-  try {
-    const d = await api("/api/collection_queue");
-    const cols = d.columns || [];
-    const iN = cols.indexOf("项目名称"), iZ = cols.indexOf("所属片区");
-    if (iN >= 0 && iZ >= 0) (d.rows || []).forEach(r => {
-      const k = wbNname(r[iN]);
-      if (k && !(k in ZONE_MAP)) ZONE_MAP[k] = cqStr(r[iZ]);
-    });
-  } catch (e) { /* 快照读不到：片区列显示「—」，其余列照常可用 */ }
-  return ZONE_MAP;
-}
-function wbZoneOf(map, name) {
-  const v = (map || {})[wbNname(name)];
-  return v == null ? "—" : v;
-}
+/* 2026-11-30：首页「片区」列对齐那一整套（`ZONE_MAP` / `wbNname` / `loadZoneMap` /
+ * `wbZoneOf`）删除 —— 首页合同概况已改走 COL 列字典，片区值直接随合同下发，
+ * 这套「按项目名去催收队列快照里对齐」的旁路从改版后就没有调用点了。 */
 
 /* ---------------- 台账与数据 ----------------
  * 台账是唯一事实源：合同主档 / 应收节点登记 / 动作流水全量展示。
@@ -3584,9 +3564,11 @@ const LG_FALLBACK_IDS = [
 ];
 const LG_COLS = LG_FALLBACK_IDS.map((id) => COL[id].label);
 /* 「节点」列（2026-10-21 用户口径）：所有池表格的**最后一栏**，存「节点」按钮。
+ * 2026-11-30 用户口径：表头文字改「开票节点」（按钮上仍写「节点 N/M」）。
+ * ⚠️ 改这里必须同时改 COL.node.label —— 两处逐字相同，见 COL_BY_LABEL 的用法。
  * ⚠️ 不能塞进 LG_FALLBACK_IDS —— 那样它会排在动态列之前；用户要的是「在所有池后面新增」，
  *    所以固定拼在 `lgAllCols()` 的末尾、单元格也最后 push（见 lgCells 末段）。 */
-const NODE_COL = "节点";
+const NODE_COL = "开票节点";
 /* 「逾期状态」列（2026-11-05）：按新口径判出的状态，排在「节点」之后。
  * 取值为 正常履约 / 逾期 / 逾期预警 / 质保金延期 / 待审核，由后端 /api/contracts 给出。 */
 const OVD_COL = "逾期状态";
@@ -3630,8 +3612,9 @@ function lgKeyOfLabel(col) {
   return "";
 }
 function lgKindOf(col) {
-  // 台账这列用「包含」搜索（催收队列才给五态下拉，见列字典的 cqKind）—— 既定行为，别顺手改
-  if (col === OVD_COL) return "text";
+  // 2026-11-30 用户口径：台账的「逾期状态」也要**按状态勾选**（正常履约 / 逾期 / 逾期预警 / 质保金延期），
+  // 与催收作战台那一列完全一致；原来这里硬编码返回 "text"（只有包含/不包含/开头为），已被用户否掉。
+  // ⚠️ 不要再给某一列在这里写例外 —— 类型统一查列字典 COL（逾期状态 = list）。
   if (col === NODE_COL) return "list";
   const _e = COL_BY_LABEL[col];
   if (_e) return _e.kind;
@@ -3857,7 +3840,13 @@ function lgNodeCell(c, pool) {
  * 状态→配色：逾期红、逾期预警黄、质保金延期蓝、待审核灰、正常履约绿。
  * 鼠标悬停看判定原因（后端 overdue_reason 给的原话）。 */
 function lgOvdCell(c) {
-  return ovdCell(c.overdue_status, c.overdue_days_new, c.overdue_reason, c.overdue_days_basis);
+  const pair = ovdCell(c.overdue_status, c.overdue_days_new, c.overdue_reason, c.overdue_days_basis);
+  // 2026-11-30：**筛选值只留状态本身**。ovdCell 的第 0 项是「逾期 1289天」，
+  // 带着天数会让每个天数各成一个筛选项（历史实测 33 项，筛起来没意义），
+  // 与列字典 COL.ovd.get 的口径对齐后，筛选面板才会是 4 个状态。
+  // 显示文案（第 1 项 HTML）不变，天数照旧在徽标后面显示。
+  pair[0] = String((c || {}).overdue_status || "").trim() || "—";
+  return pair;
 }
 
 function lgCells(c, noteCols, rowIdx, pool) {
@@ -4070,8 +4059,6 @@ async function locateContractRow(pool, cid, ref) {
   setTimeout(function () { tr.classList.remove("row-flash"); }, 2600);
   return true;
 }
-const NODE_PAY_CN = {PAID: "已收款", PARTIAL: "部分收款", OVERDUE: "已逾期",
-                     DUE: "已到期", NOT_DUE: "未到期"};
 /* 节点收款凭证（2026-10-22 用户口径）：「在已收款的下面加一个上传 pdf 按钮，里面存放 pdf 的」。
  * 每个**已收款**节点下面挂 PDF：可多份、同名覆盖、可单独 × 删除、可点文件名预览。
  * 存储：`receivables.csv` 的 `paid_attachment` 列（`;` 分隔），实体在 `附件/<合同键>/`。 */
@@ -4118,6 +4105,10 @@ function nodeKindSplit(cur) {
   if (v === "其他") return { kind: "其他", tail: "" };
   if (v === "尾款") return { kind: "结算", tail: "" };   // 2026-11-25 术语统一，老数据不迁库只按结算显示
   if (NODE_KINDS.indexOf(v) >= 0) return { kind: v, tail: "" };
+  // 2026-11-30：进度款可多笔，后端自动编号「进度款1 / 进度款2 …」。
+  // 这里把它认回「进度款」类型 —— 否则编辑时会被当成「其他」，
+  // 下拉显示成「其他」+ 说明框里塞「进度款2」（实测过的坑）。
+  if (/^进度款\d+$/.test(v)) return { kind: "进度款", tail: "" };
   if (v.indexOf("其他-") === 0) return { kind: "其他", tail: v.slice(3) };
   return { kind: "其他", tail: v };          // 老数据原样落到补充框
 }
@@ -4176,8 +4167,8 @@ function nodeEditHtml(n, list) {
     + ` data-init-ksel="${esc(_ns.kind)}" data-init-ktext="${esc(_ns.tail)}">`
     + `<div class="node-edit-grid">`
     + nodeNameFieldHtml("data-e", n.desc, nodeTakenKinds(list))
-    + `<label>金额<input data-e="amount" value="${amt || ""}" inputmode="decimal"></label>`
-    + `<label>时间<input data-e="due_date" type="date" value="${esc(n.due_date || "")}"></label>`
+    + `<label>金额（人民币）<input data-e="amount" value="${amt || ""}" inputmode="decimal"></label>`
+    + `<label>时间<span class="dt-wrap"><input data-e="due_date" type="date" value="${esc(n.due_date || "")}"></span></label>`
     + `<label>开票次数<input value="1" disabled></label>`
     + `</div>`
     + `<div class="node-btnrow"><button type="button" class="btn mini primary" data-node-save="${esc(n.node_id)}">保存</button>`
@@ -4216,7 +4207,7 @@ function nodePaysOf(n) {
 function payFormHtml(nid) {
   const today = new Date().toISOString().slice(0, 10);
   return `<div class="pay-form" data-pay-form="${esc(nid)}">`
-    + `<input data-pf="amount" placeholder="到账金额" inputmode="decimal" autocomplete="off">`
+    + `<input data-pf="amount" placeholder="到账金额（人民币）" inputmode="decimal" autocomplete="off">`
     + `<input data-pf="date" type="date" value="${today}">`
     + `<button type="button" class="btn mini primary" data-pay-ok="${esc(nid)}">确定</button>`
     + `<button type="button" class="btn mini" data-pay-cancel="1">取消</button>`
@@ -4444,8 +4435,8 @@ async function openNodePop(btn) {
     + `<div class="node-add" hidden>`
     + `<div class="node-edit-grid">`
     + nodeNameFieldHtml("data-n", "", nodeTakenKinds(list))
-    + `<label>金额<input data-n="amount" placeholder="0.00" inputmode="decimal"></label>`
-    + `<label>时间<input data-n="due_date" type="date"></label>`
+    + `<label>金额（人民币）<input data-n="amount" placeholder="0.00" inputmode="decimal"></label>`
+    + `<label>时间<span class="dt-wrap"><input data-n="due_date" type="date"></span></label>`
     + `<label>开票次数<input value="1" disabled title="一个节点＝一笔开票，固定为 1"></label>`
     + `</div>`
     + `<div class="node-btnrow"><button type="button" class="btn mini primary" data-node-add="1">保存节点</button>`
@@ -4555,10 +4546,83 @@ function nodeSumHtml(list, src) {
     else { diffTxt = `${fmtY(-diff)}`; diffCls = "bad"; }
   }
   return `<div class="node-sum">`
-    + `<div class="ns"><span class="k">合同额</span><span class="v">${fmtY(total)}</span></div>`
-    + `<div class="ns"><span class="k">已收</span><span class="v">${fmtY(got)}</span></div>`
-    + `<div class="ns"><span class="k">差额</span><span class="v ${diffCls}">${diffTxt}</span></div>`
+    + `<div class="ns"><span class="k">合同额（人民币）</span><span class="v">${fmtY(total)}</span></div>`
+    + `<div class="ns"><span class="k">已收（人民币）</span><span class="v">${fmtY(got)}</span></div>`
+    + `<div class="ns"><span class="k">差额（人民币）</span><span class="v ${diffCls}">${diffTxt}</span></div>`
     + `</div>`;
+}
+
+/* 日期框统一形态（2026-11-30 用户口径，第二轮）
+ * 要求：空值时**聚焦与非聚焦都只显示浅色的「年/月/日」**，不要浏览器原生的 yyyy/mm/日 骨架。
+ *
+ * 做法（为什么不是纯 CSS）：`input[type=date]` 不支持 placeholder，它的 yyyy/mm/日 是分段编辑器
+ * 画出来的，`:placeholder-shown` 对它无效，CSS 也判断不出「有没有值」。所以这里：
+ *   ① 原生 date 输入**保留**（取值、弹日历、change 事件都靠它），把它的文字整段刷成透明、
+ *      并 `pointer-events:none`（不再接鼠标，避免"点进去分段编辑但字看不见"）；
+ *   ② 上面盖一层透明按钮 `.dt-face`：空值显示浅色「年/月/日」，有值显示深色日期，
+ *      点击调 `showPicker()` 弹原生日期选择器；
+ *   ③ 有值时右侧出现 `×` 清空（原生框被盖住后按 Delete 清不掉，不给 × 就没法改回空）。
+ *
+ * 代价（已与用户确认可接受）：日期变成**只能点选、不能手打**。样式见 styles.css 的 `.dt-wrap` 段。
+ * 幂等：同一个 wrap 只绑一次；重复调用安全（每次增删改都会重新调）。 */
+function bindDatePlaceholder(root) {
+  const scope = root || document;
+  scope.querySelectorAll('input[type="date"]').forEach(function (inp) {
+    let wrap = inp.closest(".dt-wrap");
+    if (!wrap) {
+      // 模板里没预先包好的（收款表单 / 明细行内编辑）就地包一层，保证四处形态一致
+      wrap = document.createElement("span");
+      wrap.className = "dt-wrap";
+      inp.parentNode.insertBefore(wrap, inp);
+      wrap.appendChild(inp);
+    }
+    if (wrap.dataset.dtBound === "1") return;
+    wrap.dataset.dtBound = "1";
+    inp.tabIndex = -1;                       // 交给 .dt-face 接管焦点，别 Tab 到看不见的分段编辑器
+
+    const face = document.createElement("button");
+    face.type = "button";
+    face.className = "dt-face";
+    face.setAttribute("aria-label", "选择日期");
+    if (inp.getAttribute("title")) face.title = inp.getAttribute("title");
+
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "dt-clear";
+    clear.textContent = "×";
+    clear.setAttribute("aria-label", "清除日期");
+
+    wrap.appendChild(face);
+    wrap.appendChild(clear);
+
+    const sync = function () {
+      const v = String(inp.value || "");
+      face.textContent = v || "年/月/日";
+      wrap.classList.toggle("dt-empty", !v);
+      wrap.classList.toggle("dt-hasvalue", !!v);
+    };
+
+    face.addEventListener("click", function () {
+      if (inp.disabled) return;
+      if (typeof inp.showPicker === "function") {
+        try { inp.showPicker(); return; } catch (e) { /* 落到 focus 兜底 */ }
+      }
+      inp.focus();
+    });
+    clear.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inp.disabled) return;
+      inp.value = "";
+      sync();
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    inp.addEventListener("input", sync);
+    inp.addEventListener("change", sync);
+    inp.addEventListener("blur", sync);
+    sync();
+  });
 }
 
 /* 节点 增 / 改 / 删 的交互（2026-10-30） */
@@ -4567,7 +4631,9 @@ function nodeSumHtml(list, src) {
  * 「改了节点，别的页面数字还是旧的」。这里统一走一遍：两池表格 + 工作台概览，
  * 驾驶舱只在它当前可见时才重算（不可见时没必要拉数据）。 */
 async function refreshAfterNodeChange() {
-  try { await loadLedger(); await loadMainPool(); } catch (e) {}
+  // 2026-11-30：两池都传 keepTop —— 用户在台账里滚到最右边点「开票节点」，保存/删除完
+  // 不能把横向进度条甩回最左边（否则再添一个节点又得重新拖到底）。
+  try { await loadLedger(true); await loadMainPool(true); } catch (e) {}
   try { if (typeof loadOverview === "function") await loadOverview(); } catch (e) {}
   try {
     const dv = document.querySelector("#view-dashboard");
@@ -4575,6 +4641,7 @@ async function refreshAfterNodeChange() {
   } catch (e) {}
 }
 function bindNodeCrud(pop, pool, cid, trigger, ref) {
+  bindDatePlaceholder(pop);   // 日期框「日期」浅色占位（2026-11-30）
   // 2026-11-18 用户实报「节点变动以后数据没有联动成功」：
   // NODE_CTX 是按**内部 id**（数字 1）存的，这里原来却用**合同编号**（CY-JL-2019-001）去查，
   // 永远取不到 → 弹层不重开，界面停在改动前的旧数字上。
@@ -4598,6 +4665,7 @@ function bindNodeCrud(pop, pool, cid, trigger, ref) {
     if (!n) return;
     const row = pop.querySelector(`[data-node-row="${CSS.escape(nid)}"]`);
     if (row) row.outerHTML = nodeEditHtml(n, NODE_CTX[nodeCtxKey(pool, (pop && pop.dataset.nodeRef) || cid)] || []);
+    bindDatePlaceholder(pop);   // 编辑行是刚换上的新 DOM，日期占位要重新绑
     bindKindToggle(pop, "data-e");
     pop.querySelectorAll("[data-node-editrow] [data-e]").forEach(i => i.addEventListener("keydown", e => e.stopPropagation()));
     const save = pop.querySelector(`[data-node-save="${CSS.escape(nid)}"]`);
@@ -4610,6 +4678,14 @@ function bindNodeCrud(pop, pool, cid, trigger, ref) {
       const _nameChanged = (_k !== (box.dataset.initKsel || "")) || (_t !== (box.dataset.initKtext || ""));
       const desc = nodeKindJoin(_k, _t);
       const tip = box.querySelector("[data-node-etip]");
+      // 2026-11-30 用户口径：节点金额不许填负数（图 7 的 -10000）。
+      // 后端 node_update 本来就拒，但先在界面拦住，省一次往返、也给得出人话。
+      const _amt = v("amount");
+      if (_amt && Number(_amt) < 0) {
+        if (tip) tip.textContent = "";
+        toast("金额不能为负数", "err");
+        return;
+      }
       save.disabled = true; if (tip) tip.textContent = "保存中…";
       try {
         const _payload = {
@@ -4681,6 +4757,9 @@ function bindNodeCrud(pop, pool, cid, trigger, ref) {
     // 表格上没有「已收」输入框 → 每个新节点都被记成已收，且明细表里一条记录都没有）。
     if (!desc) { toast("请填节点名称", "err"); return; }
     if (!amount) { toast("请填金额", "err"); return; }
+    // 2026-11-30 用户口径：金额不许填负数。原来只有「修改节点」后端拦，
+    // **新增**这条路没拦 —— 图 6/7 那个 -11,000 的进度款就是这么进来的。
+    if (Number(amount) < 0) { toast("金额不能为负数", "err"); return; }
     addBtn.disabled = true; if (tip) tip.textContent = "添加中…";
     try {
       const r = await api("/api/receivables", {
@@ -4718,6 +4797,7 @@ function confirmNodePay(btn) {
   const ops = body.querySelector(".np-ops");
   if (ops) ops.insertAdjacentHTML("beforebegin", payFormHtml(nid));
   else body.insertAdjacentHTML("beforeend", payFormHtml(nid));
+  bindDatePlaceholder(body);   // 收款表单里的日期框也统一成「年/月/日」形态（2026-11-30）
   const a = body.querySelector('[data-pay-form] [data-pf="amount"]');
   if (a) a.focus();
 }
@@ -4811,10 +4891,11 @@ async function editNodePay(btn) {
   if (isOpening && !confirm("这条是导入时的「期初」回款汇总，改它会让合同已收大幅变化。\n\n确定要改吗？")) return;
   row.classList.add("pay-row-edit");
   row.innerHTML = `<input class="pe-amt" inputmode="decimal" value="${esc(String(one.amount || ""))}"`
-    + ` title="到账金额"><input class="pe-date" type="date" value="${esc(String(one.paid_date || ""))}"`
+    + ` title="到账金额（人民币）"><input class="pe-date" type="date" value="${esc(String(one.paid_date || ""))}"`
     + ` title="${isOpening ? "期初回款没有逐笔日期，可留空" : "到账日"}">`
     + `<button type="button" class="btn mini primary" data-pay-save="${esc(String(pid))}">保存</button>`
     + `<button type="button" class="pay-op" data-payedit-cancel="1">取消</button>`;
+  bindDatePlaceholder(row);   // 明细行内编辑的到账日同样统一（2026-11-30）
   const a = row.querySelector(".pe-amt");
   if (a) { a.focus(); a.select(); }
 }
@@ -5121,7 +5202,7 @@ function lgBindScroll() {
   });
 }
 
-async function loadLedger() {
+async function loadLedger(keepTop) {
   if (!$("#lg-contracts")) return;
   try {
     const _lgUrl = "/api/contracts?page=1&limit=" + LG_PG.limit
@@ -5170,9 +5251,11 @@ async function loadLedger() {
     F_LG._allLoaded = LG_PG.allLoaded;
     F_LG.rowNeed = function () { lgLoadMore(); };
     tfSetData(F_LG, lgTableCols("ledger"), rows, html);
-    tfRender(F_LG);
+    // 2026-11-30：keepTop 由调用方决定 —— 节点增删改后的联动刷新传 true（保住纵向+横向位置），
+    // 切池 / 搜索 / 首次加载保持默认 false（回顶部、回最左边）。
+    tfRender(F_LG, !!keepTop);
     lgBindScroll();
-    await loadMainPool();       // 晨越池（与润达池对等，同列同筛选引擎）
+    await loadMainPool(!!keepTop);   // 晨越池（与润达池对等，同列同筛选引擎）
     await loadActionsTable();   // 动作流水表已搬到作战台；此处保留调用，卡片不在时函数自己会跳过
   } catch (e) { toast("台账加载失败: " + e.message, "err"); }
 }
@@ -5187,7 +5270,7 @@ const F_RM = tfRegister("rm", {
   kindOf: lgKindOf, nounUnit: "份合同", lockW: true, pool: "main",
   emptyText: () => `${poolName("main")}暂无数据 —— 点上方「导入数据」，把「选择池」切到${poolName("main")}再导入`,
 });
-async function loadMainPool() {
+async function loadMainPool(keepTop) {
   if (!$("#rm-contracts")) return;
   try {
     const d = await api("/api/rm_contracts");
@@ -5198,7 +5281,7 @@ async function loadMainPool() {
     const rows = [], html = [];
     d.contracts.forEach((c, i) => { const [r, h] = lgCells(c, null, i, "main"); rows.push(r); html.push(h); });
     tfSetData(F_RM, lgTableCols("main"), rows, html);
-    tfRender(F_RM);
+    tfRender(F_RM, !!keepTop);
     POOL_CONTRACTS = d.contracts;               // 供动作留痕 / 台账修改 / 节点抽屉按池取合同
     poolCountSet(1, (d.contracts || []).length); // 池头份数（2026-11-18）
     // ⚠️ 2026-11-24：这里**禁止**反调 renderAcContractOptions()。
@@ -5207,7 +5290,6 @@ async function loadMainPool() {
     // 数据加载函数只负责加载；谁需要下拉刷新，谁在调用处显式刷（切换池、登记后）。
   } catch (e) { toast(poolName("main") + "加载失败: " + e.message, "err"); }
 }
-const loadRmPool = loadMainPool;   // 旧名兼容别名（晨越池即原「重名池」位置的对等池）
 
 /* ==========================================================================
    池（2026-11-10）：默认「池1 / 池2」，每家企业自己的一套
@@ -6314,7 +6396,6 @@ $("#ct-submit").addEventListener("click", async () => {
     // 登记到晨越池可能改变下拉选项，由调用处显式刷新一次。
     if (pool === "main") { await loadMainPool(); renderAcContractOptions(); loadLedger(); }
     else { loadLedger(); loadOverview(); }
-    renderMsContractOptions();               // 「修改项目状态」下拉跟着刷新
   } catch (e) { $("#ct-tip").textContent = "登记失败：" + e.message; toast(e.message, "err"); }
 });
 
@@ -6631,8 +6712,10 @@ async function edSave() {
   const t = $("#ed-tip");
   const pool = edPool();
   const url = pool === "main" ? "/api/rm_edit_row" : "/api/edit_row";
-  const nameBox = $("#ed-in-name");
-  const cid = nameBox ? (edCidOfName(nameBox.value) || edCurrentCid) : edCurrentCid;
+  // 2026-11-30：原来先读 `#ed-in-name` 再回落 `edCurrentCid`，但那个元素早已随
+  // 「台账修改」卡片改版删除（`$("#ed-in-name")` 恒为 null）—— 恒定走 edCurrentCid，
+  // 死分支删掉，行为不变。
+  const cid = edCurrentCid;
   if (!cid) { toast("请先在「项目名称」里选一个项目", "err"); return; }
   const changes = edCollectChanges();
   if (!Object.keys(changes).length) { toast("没有任何改动", "ok"); t.textContent = "没有改动，无需保存"; return; }
@@ -6792,11 +6875,8 @@ if ($("#ed-fields")) $("#ed-fields").addEventListener("keydown", e => {
 /* 「修改项目状态」卡片已在 2026-10-16 被「台账修改」模块整体取代：
  * 后者是新模块的真子集（项目进度是它的一栏），且多出「按导入表头露栏 + 候选搜索」。
  * 服务端 /api/contract_progress 与 /api/rm_contract_progress 保留不动（脚本/接口层面兼容），
- * 只是页面上不再有 #ms-* 元素 —— 这里改成空守卫，避免遗留死绑定。 */
-function renderMsContractOptions() {
-  const sel = $("#ms-contract");
-  if (!sel || sel.tagName !== "SELECT") return;      // 元素已删除 → 直接返回
-}
+ * 2026-11-30：前端 `renderMsContractOptions()` 空守卫及其两处调用一并删除 ——
+ * 页面上从来没有 `#ms-*` 元素，这个函数从改版起就是空转。 */
 
 /* ---------------- 一键导入本地数据（v1.1.1 多格式 · 批量/文件夹） ----------------
  * 支持 .xlsx / .xlsm / .xls / .csv / .txt / .tsv：文件读出为 base64 直传本机 server.py，
@@ -8180,25 +8260,9 @@ async function loadSettings() {
     $("#cfg-wb-model").value = wb.model || "";
     $("#cfg-wb-auth").value = wb.auth_style || "bearer";
     $("#cfg-wb-enabled").value = wb.enabled ? "1" : "0";
-    const wbModel = $("#wb-rail-model");
-    if (wbModel) wbModel.textContent = wb.model || "平台默认";
-    const wbAuth = $("#wb-rail-auth");
-    if (wbAuth) wbAuth.textContent = wb.auth_style === "api_key_header" ? "X-Api-Key" : "Bearer";
-    const wbTo = $("#wb-rail-timeout");
-    if (wbTo) wbTo.textContent = ((wb.timeout != null ? wb.timeout : 180) + " 秒");
-    const wbState = $("#wb-rail-state");
-    if (wbState) wbState.textContent = wb.enabled ? "已启用" : "停用（走云端模型）";
-    const modelName = $("#model-rail-name");
-    if (modelName) modelName.textContent = c.deepseek.model || "—";
-    const modelMax = $("#model-rail-max");
-    if (modelMax) modelMax.textContent = (c.deepseek.max_tokens || 8192) + " tokens";
-    // 2026-11-28：右栏补「温度 / 思考模式」—— 右栏只有 3 行时下方空一大块，
-    // 这两个是保存前真正要核对的参数，不是凑数。
-    const modelTemp = $("#model-rail-temp");
-    if (modelTemp) modelTemp.textContent =
-      (c.deepseek.temperature === undefined || c.deepseek.temperature === null) ? "0.3" : c.deepseek.temperature;
-    const modelThink = $("#model-rail-think");
-    if (modelThink) modelThink.textContent = c.deepseek.thinking ? "开启" : "关闭";
+    // 2026-11-30：`#wb-rail-*` / `#model-rail-*` 那 8 段回显删除 —— 那些右栏元素在
+    // 设置页改版（1.2.187 合并 WorkBuddy、1.2.177 重排）时就没了，每次加载都在
+    // `$("#...")` 拿到 null 后跳过，属于纯死代码。状态现在只写 `#ds-meta` / `#wb-meta`。
     // 2026-11-28：AI 行为参数（超时 / 检索片段 / 历史条数）+ WorkBuddy 超时
     const _ai = c.ai || {};
     const _put = (id, v) => { const el = $(id); if (el) el.value = v; };
@@ -8206,11 +8270,6 @@ async function loadSettings() {
     _put("#cfg-ai-topk", _ai.top_k != null ? _ai.top_k : 3);
     _put("#cfg-ai-history", _ai.history != null ? _ai.history : 16);
     _put("#cfg-wb-timeout", (c.workbuddy || {}).timeout != null ? c.workbuddy.timeout : 180);
-    // 右栏同步显示这三个（保存前核对用，不另算一套）
-    const _railPut = (id, v) => { const el = $(id); if (el) el.textContent = v; };
-    _railPut("#model-rail-timeout", (_ai.timeout != null ? _ai.timeout : 180) + " 秒");
-    _railPut("#model-rail-topk", (_ai.top_k != null ? _ai.top_k : 3) + " 段");
-    _railPut("#model-rail-history", (_ai.history != null ? _ai.history : 16) + " 条");
     // 2026-11-28：通道头右侧的一句话状态（模型通道页重设计后，状态从右栏搬到通道头）
     const _dsMeta = $("#ds-meta");
     if (_dsMeta) _dsMeta.textContent = (c.deepseek._set ? "已配置" : "未配置")
@@ -8309,12 +8368,16 @@ SETTINGS_SAVE_BUTTONS.forEach(function (row) {
 });
 // （原「手打输入脱敏开关」的绑定已随脱敏功能一并删除，2026-10-16）
 // WorkBuddy 连接器连通性测试（真实发一条 hi，走 /api/settings/workbuddy_test）
+// 2026-11-30：原来写 `$("#wb-tip").textContent`，而 `#wb-tip` 早在 1.2.182 删灰字小条时
+// 一起删掉了 —— 点「测试连接」第一行就抛 TypeError（接口根本没发出去）。
+// 结果改走 toast，与下面 ds-test 同一套。
 $("#wb-test").addEventListener("click", async () => {
-  $("#wb-tip").textContent = "测试中…";
+  toast("正在测试连接…");
   try {
     const r = await api("/api/settings/workbuddy_test", {});
-    $("#wb-tip").textContent = r.ok ? `连接成功 · ${r.model} · ${r.latency_ms} ms` : ("失败：" + r.error);
-  } catch (e) { $("#wb-tip").textContent = "失败：" + e.message; }
+    if (r.ok) toast(`连接成功 · ${r.model} · ${r.latency_ms} ms`, "ok");
+    else toast("失败：" + String(r.error || "").replace(/\n/g, " ").slice(0, 160), "err");
+  } catch (e) { toast("失败：" + e.message, "err"); }
 });
 // 2026-11-28：设置页不再留灰字小条（用户「这种小字也要删」），
 // 测试结果改走 toast；顶栏的模型状态与延迟照旧更新。
@@ -8955,17 +9018,9 @@ function usrCollectRow(uid) {
   function usrSyncZoneUi() {
     const role = (roleSel || {}).value || "clerk";
     const need = (role === "zone" || role === "clerk");   // 企业管理员不看片区
-    const box = $("#usr-zones"), hint = $("#usr-zone-hint"), field = $("#usr-zones-field");
+    const box = $("#usr-zones"), field = $("#usr-zones-field");
     if (field) field.style.display = need ? "" : "none";
     if (box) box.style.display = need ? "" : "none";
-    if (hint) {
-      hint.style.display = need ? "" : "none";
-      if (need) {
-        hint.innerHTML = role === "zone"
-          ? "片区：<b>片区经理</b>可多选 —— 勾了哪个片区，就能看到该片区<b>所有人的</b>数据（含自己录入的）。"
-          : "片区：<b>项目负责人</b>只能选一个，仅作为新建数据时的默认片区；<b>可见范围仍然只有你自己录入的</b>。";
-      }
-    }
     if (!need) USR_ZONES_NEW.clear();
   }
   if (roleSel) { roleSel.addEventListener("change", usrSyncZoneUi); usrSyncZoneUi(); }

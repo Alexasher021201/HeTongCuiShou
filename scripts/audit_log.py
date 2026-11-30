@@ -16,7 +16,6 @@
 """
 from __future__ import annotations
 
-import json
 import re
 from datetime import date, timedelta
 import time
@@ -37,7 +36,6 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "/api/node_delete": ("删除节点", "node"),
     "/api/node_attachment_upload": ("上传收款凭证", "node"),
     "/api/node_attachment_delete": ("删除收款凭证", "node"),
-    "/api/node_request_review": ("审批节点申请", "node_request"),
     "/api/actions": ("登记催收动作", "action"),
     "/api/action_delete": ("删除催收动作", "action"),
     "/api/attachment_upload": ("上传动作附件", "action"),
@@ -84,9 +82,6 @@ SKIP = {"/api/login", "/api/logout", "/api/notice_read", "/api/notices_read",
 _SENSITIVE = re.compile(r"(pass|pwd|secret|token|api_?key|salt|authorization)", re.I)
 _B64_FIELDS = {"file_b64", "content_b64", "pdf_b64"}
 
-
-_DROP = object()          # 该字段整条不落日志（不是脱敏，是没价值）
-
 # 2026-11-12：详情的键名一律转中文 —— 日志是给人看的，
 # `{"node_id": "..."}` 这种只有写代码的才读得懂。
 _KEY_CN = {
@@ -118,19 +113,6 @@ def _fmt_val(v) -> str:
     if isinstance(v, list):
         return "[" + "、".join(_fmt_val(x) for x in v) + "]"
     return str(v)
-
-
-def _mask(key: str, val):
-    # 2026-11-12：base64 原文和长度都**没有排查价值**，整条丢掉。
-    # 原来写成 "<base64 1046 字符>"，详情里全是这种噪音，人根本读不下去。
-    if key in _B64_FIELDS:
-        return _DROP
-    if _SENSITIVE.search(key):
-        return "***"
-    s = val if isinstance(val, (int, float, bool)) or val is None else str(val)
-    if isinstance(s, str) and len(s) > 120:
-        return s[:120] + "…"
-    return s
 
 
 def summarize(body, skip=()) -> str:

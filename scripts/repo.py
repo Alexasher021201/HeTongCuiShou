@@ -22,7 +22,6 @@
 """
 from __future__ import annotations
 
-import csv
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -161,19 +160,6 @@ _DB_TABLES = ("contracts", "receivables", "actions", "users", "notices",
 
 def table_path(ledger_dir: Path | str, table: str) -> Path:
     return Path(ledger_dir) / TABLE_FILES[table]
-
-
-def _ref_of(row: dict) -> int:
-    """行内 `contract_ref`（合同内部主键）→ int；没有/非法 → 0。
-
-    2026-11-20：子表（node / action）一律用它定位「这一行属于哪一份合同」。
-    **不能用编号**：两个池各存一份同名合同是设计（500 条里 250 组同编号），
-    跨企业撞编号时按编号归户会串到别人家的合同上。
-    """
-    try:
-        return int(str(row.get("contract_ref") or "").strip() or 0)
-    except (TypeError, ValueError):
-        return 0
 
 
 def _apply_scope(rows: list[dict], path: Path, unscope: bool,
@@ -325,18 +311,6 @@ def sub_visible(row, refs: set[int] | None, vis: set[str] | None) -> bool:
     if rid and refs is not None:
         return rid in refs
     return str(cid or "") in (vis or ())
-
-
-def write_table(ledger_dir_or_path: Path | str, table: str | None,
-                header: list[str], rows, session: Session | None = None) -> None:
-    """写整张表（委托给 `ledger.write_csv_atomic`，原子写语义不变）。
-
-    写操作同样过这道门：将来做权限时，越权的行在写之前就该被拒绝，
-    而不是等写进库里再靠前端不显示。
-    """
-    p = Path(ledger_dir_or_path)
-    path = p if table is None else table_path(p, table)
-    write_csv(path, header, rows, session)
 
 
 def write_csv(path: Path | str, header: list[str], rows,

@@ -198,8 +198,11 @@ CONTRACT_COLS = ["id", "contract_id", "contract_no", "name", "counterparty", "cp
 # ---------------------------------------------------------------- 片区 / 责任人
 # 2026-10-23 用户口径：片区**固定选项**（不用自由文本），避免「龙岗 」带空格导致
 # 权限判断匹配不上。八项取自官方清单（《项目回款情况分析（按片区）》sheet1）。
-ZONES: tuple[str, ...] = ("龙岗", "光明", "大鹏", "滨河", "龙华", "南山", "本部", "造价")
-
+#
+# 2026-11-30：这里的固定八项常量 `ZONES` 与 `is_known_zone()` 删除。2026-11-23 起
+# 片区是**动态字典**（`_zone_values()` 取本企业合同里实际出现过的值，单一事实源），
+# 判「合法片区」只剩一条规则：非空即合法、未知值不静默改写。固定八项早已无人调用，
+# 留着会让下一个改代码的人以为片区还有白名单。
 # 源表里表示「没有片区」的占位写法（历史数据实测：晨越池 72 个项目写 `/`）
 _ZONE_BLANK_TOKENS = {"", "/", "\\", "-", "—", "无", "不适用", "N/A", "NA", "none", "null"}
 
@@ -214,11 +217,6 @@ def normalize_zone(v: str) -> str:
         return ""
     return s
 
-
-def is_known_zone(v: str) -> bool:
-    """是否属于固定的 8 个片区之一（空串视为「无片区」，也算合法）。"""
-    s = normalize_zone(v)
-    return s == "" or s in ZONES
 
 RECEIVABLE_COLS = ["node_id", "contract_id", "desc", "amount", "due_date",
                    "invoice_no", "request_date", "status", "paid_amount", "source"]
@@ -419,10 +417,6 @@ class Contract:
         """
         return ext_col_map(self.pool_key, self.company_id).get(
             re.sub(r"\s+", "", str(header or "")), "")
-
-    @property
-    def evidence_path(self) -> Path:
-        return ROOT / "合同档案" / self.contract_id
 
 
 @dataclass
@@ -898,25 +892,6 @@ class Ledger:
         return max(eff, key=lambda a: a.done_date) if eff else None
 
 
-
-def _read_csv(path: Path, cols: list[str]) -> list[dict]:
-    """读一张台账表（主键为空则报错）。
-
-    2026-10-23 P1：**统一改走 `repo.read_table`** —— 这是全系统最主要的读取路径
-    （`load_ledger()` 就是靠它读四张表的），走这里才谈得上"唯一入口"。
-    `repo` 在函数内**延迟导入**，避免 ledger ←→ repo 循环导入。
-    """
-    import repo                                    # 延迟导入，避免循环
-    if not path.exists():
-        raise LedgerError("missing_file", str(path))
-    # normalize=False：保持本函数**原来的**语义（原样 DictReader，不把 None 变空串）
-    rows = repo.read_table(path, normalize=False)
-    for i, row in enumerate(rows, start=2):
-        if row.get(cols[0]) in (None, ""):
-            raise LedgerError("bad_row", f"{path.name} 第{i}行主键为空")
-    return rows
-
-
 def _csv_header(path: Path) -> list[str]:
     """读 CSV 的表头（原样，去 BOM/首尾空白）。文件缺失返回 []（附属容错优先）。"""
     if not path.exists():
@@ -1085,15 +1060,6 @@ def save_ext_cols(data: dict, ledger_dir: Path | None = None) -> None:
                     "VALUES (%s,%s,%s,%s,%s,%s)", ext_rows)
 
 
-def ext_col_keys(ledger_dir: Path | None = None) -> dict:
-    """动态列 key → 中文标签 的映射（合并 contracts + receivables 两表，key 全局唯一）。"""
-    out: dict[str, str] = {}
-    for items in load_ext_cols(ledger_dir).values():
-        for it in items:
-            out[it["key"]] = it["label"] or it["key"]
-    return out
-
-
 def ext_cols_of(table: str, ledger_dir: Path | None = None) -> list[dict]:
     """某张表的动态列（按 col_index 排序）；`table` = contracts | receivables。"""
     items = load_ext_cols(ledger_dir).get(table, [])
@@ -1124,11 +1090,6 @@ def merge_ledger_header(base: list[str], path: Path, ext_keys: list[str] | None 
 LIB_DIR_NAME = "库"          # 仅用于识别**历史目录**（迁移脚本 / 兼容旧路径）
 
 
-def pool_lib_root(ledger_dir: Path | str) -> Path:
-    """历史库目录（`池根/库`）。2026-11-27 起只给历史脚本认路用，运行时不再依赖。"""
-    return Path(ledger_dir) / LIB_DIR_NAME
-
-
 def lib_dirs(ledger_dir: Path | str) -> list[Path]:
     """**只剩池目录本身**（不再展开库）。
 
@@ -1137,11 +1098,6 @@ def lib_dirs(ledger_dir: Path | str) -> list[Path]:
     （这正是 2026-11-27 之前必须先建空目录 `ensure_lib_dir` 的病根）。
     """
     return [Path(ledger_dir)]
-
-
-def list_libs(ledger_dir: Path | str) -> list[str]:
-    """库名列表 —— 恒为空（库概念已下线）。保留给「有没有库」的判断点。"""
-    return []
 
 
 def _iter_rows(ledger_dir: Path, fname: str, cols: list[str], unscoped: bool = False):

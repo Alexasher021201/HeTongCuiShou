@@ -908,6 +908,15 @@ tbody tr:hover td.muted:only-child { background: transparent; }
 .row-acts { display: inline-flex; gap: 6px; }
 .btn.small { padding: 4px 10px; font-size: 12px; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
+/* 工具栏「清除全部筛选」（2026-11-30 用户口径：原来太浅，看着不像能点的）
+ * 三张表同一个按钮（催收队列 / 润达池 / 晨越池）统一处理：
+ *   有筛选 → 主色边框 + 主色字（明确的"可点"信号）；
+ *   无筛选（disabled）→ 仍保留清晰轮廓，别融进白底。 */
+#cq-clear, #lgc-clear, #rmc-clear { border-color: var(--ink-3); color: var(--ink-2); }
+#cq-clear:not(:disabled), #lgc-clear:not(:disabled), #rmc-clear:not(:disabled) {
+  border-color: var(--brand); color: var(--brand); font-weight: 500;
+}
+#cq-clear:disabled, #lgc-clear:disabled, #rmc-clear:disabled { opacity: .8; }
 input, textarea, select {
   border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; font-size: 13px;
   font-family: inherit; color: var(--ink); background: #fff; outline: none; width: 100%;
@@ -1012,6 +1021,14 @@ label.f .tag { margin: 0 0 0 6px; padding: 1px 8px; vertical-align: 1px; }
 .alert-item .muted { margin-top: 4px; }
 .mono { font-family: var(--mono); font-size: 12px; }
 .muted { color: var(--ink-3); font-size: 12px; }
+/* 「筛选后 3 / 250 份合同」（2026-11-30 用户口径：原来不够醒目）
+ * 由 app.js 的 tfChips() 在"有筛选条件"时加 .tip-on，做成主色胶囊；没筛选时还是普通灰字「共 N 份合同」。 */
+.muted.tip-on {
+  color: var(--brand); font-weight: 600; line-height: 1.5;
+  background: rgba(47, 107, 255, .10);
+  border: 1px solid rgba(47, 107, 255, .30);
+  border-radius: 999px; padding: 2px 10px;
+}
 
 /* ================= AI 悬浮助手（2026-11-28）=================
  * 全局一层：右下角球 + 可拖动窗口。窗口用 fixed + left/top 定位（拖动改这两个值），
@@ -1969,6 +1986,50 @@ tr.row-flash > td { background: #fdf6e3 !important; transition: background .5s; 
 }
 .node-edit-grid input:focus { outline: none; border-color: var(--brand); }
 .node-edit-grid input[type="date"] { padding: 5px 8px; }
+/* 2026-11-30 用户口径：下拉框里的「请选择」贴着框底、字被切掉一截。
+ * 根因是全局 select 用 padding:8px 11px，而新增表单里又被强制 height:32px，
+ * 内容区只剩 14px < 13px 字高。这里单独给节点表单的 select 一小套内边距。 */
+.node-edit-grid select { padding: 5px 8px; font-size: 13px; line-height: 20px; }
+/* 2026-11-30 用户口径（图5）：点「修改节点」后表单紧贴抽屉左边、挤在左侧。
+ * 根因是节点标题有 padding-left 26px（`.node-pop .node-head`），而编辑表单
+ * （`.node-item.editing` 里直接放 `.node-edit-grid`）只有卡片自身的 10px。
+ * 处理：编辑卡片整体内缩 12px（白框变窄、内容右移），栅格再补 14px，让表单左边缘
+ * 与上面的节点标题对齐（12+10+14 = 36 = 10+26）。 */
+.node-pop .node-item.editing { margin: 0 12px; }
+.node-pop .node-item.editing .node-edit-grid { padding-left: 14px; padding-right: 6px; }
+/* 按钮行同样缩进 —— 否则「保存/取消」比上面的字段更靠左，看着还是顶着抽屉边缘（图5 的红框） */
+.node-pop .node-item.editing .node-btnrow { padding-left: 14px; padding-right: 6px; }
+/* 名称独占一行（它可能还带一个「其他说明」输入框），金额与时间并排、开票次数单独一行。 */
+.node-edit-grid > label:first-child { grid-column: 1 / -1; }
+/* 日期框统一形态（2026-11-30 用户口径，第二轮：聚焦与非聚焦都显示浅色「年/月/日」）
+ * 结构由 app.js 的 bindDatePlaceholder() 生成：
+ *   <span class="dt-wrap"><input type="date"><button class="dt-face"><button class="dt-clear"></span>
+ * 原理：原生 date 输入留着取值和弹日历，但它的文字整段刷透明、且不接鼠标；
+ *       上面盖一层透明按钮 .dt-face 负责显示（空→浅色「年/月/日」/ 有值→深色日期）与点击弹日历。
+ * ⚠️ 别给 input 加 width:100% —— 收款表单/明细行的宽度是按 input 自己的规则定死的，
+ *    这里加一条高优先级宽度会把它们撑坏（这就是不写全局宽度规则的原因）。 */
+.dt-wrap { position: relative; display: block; min-width: 0; }
+.dt-wrap > input[type="date"] { pointer-events: none; }
+.dt-wrap > input[type="date"]::-webkit-datetime-edit { color: transparent; }
+.dt-wrap > .dt-face {
+  position: absolute; inset: 0; display: flex; align-items: center;
+  padding: 0 24px 0 9px; border: 0; background: transparent;
+  font-family: inherit; font-size: 13px; line-height: 1;
+  color: var(--ink); text-align: left; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dt-wrap.dt-empty > .dt-face { color: var(--ink-3); opacity: .45; }
+.dt-wrap > .dt-clear {
+  position: absolute; right: 22px; top: 50%; transform: translateY(-50%);
+  display: none; align-items: center; justify-content: center;
+  width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--line); color: var(--ink-2);
+  font-size: 11px; line-height: 1; cursor: pointer;
+}
+.dt-wrap.dt-hasvalue > .dt-clear { display: flex; }
+/* 收款表单 / 收款明细行内编辑：横向排布、宽度由各自原有的 input 规则决定 */
+.pay-form .dt-wrap, .pay-row-edit .dt-wrap { display: inline-block; flex: none; }
+.pay-form .dt-face, .pay-row-edit .dt-face { font-size: 12px; padding: 0 22px 0 7px; }
 .node-add .node-btnrow { margin-top: 0; }
 .node-att-row .al-att-del {
   border: 1px solid var(--line); background: var(--panel); border-radius: 6px;

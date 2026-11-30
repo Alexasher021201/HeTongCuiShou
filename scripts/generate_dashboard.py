@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 import json
-import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date
@@ -503,7 +502,7 @@ def render_dashboard(data: DashboardData, out: Path) -> None:
 
 if __name__ == "__main__":
     import argparse
-    from ledger import load_ledger, write_pending_alerts
+    from ledger import load_ledger
     ap = argparse.ArgumentParser()
     ap.add_argument("--today", type=date.fromisoformat, default=date.today())
     ap.add_argument("--out", default="dashboard/index.html")

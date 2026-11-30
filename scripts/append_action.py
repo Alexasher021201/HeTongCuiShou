@@ -6,14 +6,13 @@ action_id = sha1(合同号|节点|日期|类型)[:8]；同一四元组再追加�
 """
 from __future__ import annotations
 import argparse
-import csv
 import sys
 from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ledger import (ACTION_COLS, LEDGER_DIR, ActionRecord, ledger_write_lock,  # noqa: E402
-                    sha1_key, write_csv_atomic)
+                    sha1_key)
 
 
 class DuplicateActionError(Exception):
