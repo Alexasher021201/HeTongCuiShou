@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · 合同催收管理系统</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+  /* 2026-11-26：登录页「点登录整块跳一下」。
+     根因：卡片是垂直居中的，错误提示一出现/换行就把卡片撑高，grid 居中立刻重新居中 → 整块位移；
+     窗口高度刚好在临界点时还会因为冒出纵向滚动条再横移一次。
+     治法：①错误区高度写死（两行），文案再长也不改卡片高度；②滚动条占位恒定；
+     ③关掉滚动锚定；④窄屏不再横向溢出。四件一起，卡片位置在任何状态下都是同一个坐标。 */
+  html { scrollbar-gutter: stable; }
+  body {
+    display: grid; place-items: center; min-height: 100vh; margin: 0;
+    background: var(--bg); overflow-anchor: none;
+  }
+  .login-card {
+    width: 380px; max-width: calc(100vw - 32px);
+    background: #fff; border: 1px solid var(--line); border-radius: 16px;
+    padding: 28px 26px 22px; box-shadow: 0 8px 30px rgba(22, 33, 59, .08);
+  }
+  .login-logo {
+    width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+    background: linear-gradient(135deg, #2f6bff, #7c3aed); color: #fff; font-weight: 700;
+    font-size: 15px; margin-bottom: 14px;
+  }
+  .login-card h1 { font-size: 17px; margin: 0 0 4px; }
+  .login-card .sub { font-size: 12px; color: var(--ink-3); margin-bottom: 18px; }
+  .login-card .field { margin-bottom: 12px; }
+  .login-card input { width: 100%; box-sizing: border-box; }
+  .login-card button { width: 100%; margin-top: 4px; }
+  /* 固定两行高度：错误文案从无到有、从一行变两行，卡片高度都不变（不跳）。
+     超长文案超出两行用省略号，完整内容挂 title，悬停可看。 */
+  .login-err {
+    color: var(--danger); font-size: 12px; line-height: 17px;
+    height: 34px; margin-top: 8px; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .login-foot { margin-top: 14px; font-size: 11px; color: var(--ink-3); line-height: 1.7; }
+</style>
+</head>
+<body>
+<form class="login-card" id="login-form" autocomplete="on">
+  <div class="login-logo">CT</div>
+  <h1 id="login-title">登录合同催收管理系统</h1>
+  <div class="sub" id="login-sub">账号由经营部管理员分配</div>
+
+  <div class="field" id="row-name" hidden>
+    <label class="f">姓名</label>
+    <input id="f-name" autocomplete="name" placeholder="例如 张三">
+  </div>
+  <div class="field">
+    <label class="f">账号</label>
+    <input id="f-account" autocomplete="username" placeholder="管理员给你的账号" required>
+  </div>
+  <div class="field">
+    <label class="f">密码</label>
+    <input id="f-password" type="password" autocomplete="current-password" placeholder="至少 6 位" required>
+  </div>
+  <div class="field" id="row-pwd2" hidden>
+    <label class="f">确认密码</label>
+    <input id="f-password2" type="password" autocomplete="new-password" placeholder="再输一次">
+  </div>
+
+  <button class="btn primary" type="submit" id="login-btn">登录</button>
+  <div class="login-err" id="login-err"></div>
+  <div class="login-foot" id="login-foot">
+    忘记密码请联系经营部管理员重置。系统不开放自助注册。
+  </div>
+</form>
+
+<script>
+(function () {
+  var IS_SETUP = false;
+  var $ = function (s) { return document.querySelector(s); };
+
+  function showErr(msg) {
+    var e = $("#login-err");
+    e.textContent = msg || "";
+    e.title = msg || "";          // 文案超过两行会被截断，悬停看全
+  }
+
+  function applyMode() {
+    $("#row-name").hidden = !IS_SETUP;
+    $("#row-pwd2").hidden = !IS_SETUP;
+    $("#login-title").textContent = IS_SETUP ? "初始化经营部管理员" : "登录合同催收管理系统";
+    $("#login-sub").textContent = IS_SETUP ? "系统还没有任何账号，先创建第一个管理员"
+                                            : "账号由经营部管理员分配";
+    $("#login-btn").textContent = IS_SETUP ? "创建并登录" : "登录";
+    $("#login-foot").textContent = IS_SETUP
+      ? "这个账号拥有全部权限（经营部）。创建后请妥善保管密码，忘记只能手工改数据文件。"
+      : "忘记密码请联系经营部管理员重置。系统不开放自助注册。";
+  }
+
+  // 先问后端：需不需要初始化
+  fetch("/api/setup_state", { credentials: "same-origin" })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { IS_SETUP = !!d.needs_setup; applyMode(); })
+    .catch(function () { applyMode(); });
+
+  $("#login-form").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    showErr("");
+    var account = $("#f-account").value.trim();
+    var password = $("#f-password").value;
+    if (!account || !password) { showErr("请填账号和密码"); return; }
+    if (IS_SETUP) {
+      var p2 = $("#f-password2").value;
+      if (password.length < 6) { showErr("口令至少 6 位"); return; }
+      if (password !== p2) { showErr("两次输入的密码不一致"); return; }
+    }
+    var url = IS_SETUP ? "/api/setup" : "/api/login";
+    var body = IS_SETUP
+      ? { account: account, password: password, name: $("#f-name").value.trim() }
+      : { account: account, password: password };
+    $("#login-btn").disabled = true;
+    try {
+      var r = await fetch(url, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      var d = await r.json();
+      if (!r.ok || !d.ok) { showErr(d.error || "登录失败"); $("#login-btn").disabled = false; return; }
+      location.replace("/");
+    } catch (err) {
+      showErr("网络错误：" + err.message);
+      $("#login-btn").disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>

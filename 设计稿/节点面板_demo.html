@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>台账 · 节点抽屉（独立滚动）· 设计稿</title>
+<style>
+  :root{
+    --bg:#f5f7fb; --panel:#fff; --ink:#16213b; --ink2:#5a6785; --ink3:#8b97b1;
+    --line:#e3e8f2; --line2:#f0f3f9; --brand:#2f6bff; --ok:#16a34a; --warn:#d97706;
+    --danger:#dc2626; --mono:Consolas,"Liberation Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+    background:var(--bg); color:var(--ink); font-size:13px; overflow-y:auto}
+
+  .stage{padding:16px 20px 60px; display:flex; flex-direction:column; gap:12px}
+  .stage-top{display:flex; align-items:center; gap:10px; position:sticky; top:0;
+    background:var(--bg); padding:8px 0; z-index:5}
+  .stage-top h1{font-size:15px; font-weight:500}
+  .stage-top .meta{font-size:12px; color:var(--ink3); margin-right:auto}
+  .ghost{border:1px solid var(--line); background:#fff; color:var(--ink2);
+    border-radius:6px; padding:6px 10px; font-size:12px; cursor:pointer; font-family:inherit}
+
+  .ghost-table{background:#fff; border:1px solid var(--line); border-radius:10px; overflow:hidden}
+  .ghost-row{display:grid;
+    grid-template-columns:34px 118px minmax(0,1.6fr) 62px 72px 100px 100px 100px 100px 84px 56px;
+    gap:8px; padding:11px 12px; font-size:12px; border-bottom:1px solid var(--line2);
+    color:var(--ink2); align-items:center}
+  .ghost-row.head{background:#fafbfd; color:var(--ink3); border-bottom:1px solid var(--line);
+    font-size:11px}
+  .ghost-row.on{background:#f0f5ff}
+  .num{text-align:right; font-family:var(--mono); color:var(--ink)}
+  .btn-node{justify-self:end; border:0; background:#eaf0ff; color:var(--brand);
+    border-radius:6px; font-size:12px; padding:3px 9px; cursor:pointer; font-family:inherit}
+  .btn-node.on{background:var(--brand); color:#fff}
+  .btn-node.done{background:#e9f7ef; color:var(--ok)}
+  .btn-node.done.on{background:var(--ok); color:#fff}
+  .foot-note{font-size:12px; color:var(--ink3); line-height:1.9}
+
+  .pool-bar{display:flex; align-items:center; gap:10px; padding:12px 14px 10px}
+  .pool-name{font-size:14px; font-weight:500}
+  .pool-name-input{border:1px solid var(--brand); border-radius:6px; padding:3px 6px;
+    font-size:14px; font-family:inherit; width:120px}
+  .pool-count{font-size:12px; color:var(--ink3)}
+  .lib-chip{font-size:12px; color:var(--ink2); border:1px solid var(--line);
+    border-radius:6px; padding:4px 8px; background:#fff}
+  .pool-more{margin-left:auto; border:1px solid var(--line); background:#fff;
+    border-radius:6px; width:28px; height:26px; line-height:1; cursor:pointer;
+    color:var(--ink2); font-size:14px; font-family:inherit}
+  .pool-more:hover{border-color:#c3d2f5; color:var(--brand)}
+  .pmenu{position:absolute; right:12px; top:44px; background:#fff; border:1px solid var(--line);
+    border-radius:8px; padding:4px; min-width:132px; box-shadow:0 8px 24px rgba(22,33,59,.10);
+    display:none; z-index:6}
+  .pmenu.on{display:block}
+  .pmenu button{display:block; width:100%; text-align:left; border:0; background:none;
+    font-size:12px; color:var(--ink2); padding:7px 10px; border-radius:5px;
+    cursor:pointer; font-family:inherit}
+  .pmenu button:hover{background:#f4f7ff; color:var(--brand)}
+  .pmenu button.danger{color:var(--danger)}
+  .pmenu button.danger:hover{background:#fdecec; color:var(--danger)}
+
+  .warn-box{background:#fdf6e8; border:1px solid #f3e2bd; color:#7a4d06;
+    border-radius:8px; padding:10px 12px; font-size:12px; line-height:1.9}
+  .danger-box{background:#fdecec; border:1px solid #f7c9c9; color:#8a1f1f;
+    border-radius:8px; padding:10px 12px; font-size:12px; line-height:1.9}
+  .m-body .f + .f{margin-top:12px}
+  .kbd{font-family:var(--mono); border:1px solid var(--line); border-radius:4px;
+    padding:0 4px; font-size:11px; color:var(--ink2)}
+
+  .drawer{position:fixed; top:0; right:0; height:100vh; width:420px;
+    background:var(--panel); border-left:1px solid var(--line);
+    display:flex; flex-direction:column; z-index:10;
+    box-shadow:-10px 0 30px rgba(22,33,59,.10);
+    transform:translateX(102%); transition:transform .18s ease}
+  .drawer.on{transform:translateX(0)}
+
+  .d-head{padding:14px 16px 12px; border-bottom:1px solid var(--line); flex:none}
+  .d-title{display:flex; align-items:center; gap:8px}
+  .d-title .cid{font-size:13px; font-weight:500}
+  .d-title .x{margin-left:auto; color:var(--ink3); font-size:16px; cursor:pointer; line-height:1}
+  .d-name{font-size:12px; color:var(--ink3); margin-top:3px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .d-pool{font-size:11px; color:var(--ink3); border:1px solid var(--line);
+    border-radius:999px; padding:1px 7px}
+
+  .d-nums{display:flex; gap:22px; margin-top:12px}
+  .d-nums .k{font-size:11px; color:var(--ink3); margin-bottom:3px}
+  .d-nums .v{font-family:var(--mono); font-size:15px}
+  .v.ok{color:var(--ok)} .v.danger{color:var(--danger)}
+  .d-hint{font-size:11px; color:var(--ink3); margin-top:8px}
+
+  .d-list{flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain}
+  .node-row{display:grid; grid-template-columns:14px minmax(0,1fr) 104px 84px 48px;
+    align-items:center; gap:8px; padding:0 16px; height:44px;
+    border-bottom:1px solid var(--line2); cursor:pointer}
+  .node-row:hover{background:#fafbfd}
+  .node-row.open{background:#f2f6ff}
+  .caret{color:var(--ink3); font-size:11px; transition:transform .15s}
+  .node-row.open .caret{transform:rotate(90deg)}
+  .node-name{display:flex; align-items:center; gap:6px; min-width:0}
+  .node-name b{font-weight:400}
+  .src{font-size:11px; color:var(--ink3); border:1px solid var(--line);
+    border-radius:4px; padding:0 4px; flex:none}
+  .node-amt{text-align:right; font-family:var(--mono); font-size:12px; color:var(--ink2)}
+  .node-paid{text-align:right; font-family:var(--mono); font-size:12px}
+  .pill{font-size:11px; border-radius:999px; padding:1px 6px; text-align:center; white-space:nowrap}
+  .p-none{background:#f1f3f8; color:var(--ink3)}
+  .p-part{background:#fdf3e3; color:var(--warn)}
+  .p-done{background:#e9f7ef; color:var(--ok)}
+  .p-over{background:#fdecec; color:var(--danger)}
+
+  .node-body{background:#fbfcfe; border-bottom:1px solid var(--line2);
+    padding:12px 16px 14px 32px}
+  .nb-grid{display:grid; grid-template-columns:1fr 132px; gap:14px}
+  .nb-fields{display:flex; gap:16px; font-size:12px; color:var(--ink2); margin-bottom:10px}
+  .nb-fields b{font-family:var(--mono); color:var(--ink); font-weight:400}
+  .pays-title{font-size:11px; color:var(--ink3); margin-bottom:4px}
+  .pay-line{display:flex; align-items:center; gap:8px; font-size:12px;
+    padding:5px 0; border-bottom:1px dashed var(--line2)}
+  .pay-line .d{font-family:var(--mono); color:var(--ink2)}
+  .pay-line .a{font-family:var(--mono); margin-left:auto}
+  .pay-line .who{color:var(--ink3); font-size:11px; width:52px; text-align:right}
+  .pay-line .act{color:var(--ink3); font-size:11px; cursor:pointer}
+  .pay-line .act:hover{color:var(--danger)}
+  .pay-empty{font-size:12px; color:var(--ink3); padding:6px 0}
+
+  .nb-acts{display:flex; flex-direction:column; gap:6px}
+  .b-primary{background:var(--brand); color:#fff; border:0; border-radius:6px;
+    padding:7px 10px; font-size:12px; cursor:pointer; font-family:inherit}
+  .b-ghost{background:#fff; color:var(--ink2); border:1px solid var(--line);
+    border-radius:6px; padding:6px 10px; font-size:12px; cursor:pointer; font-family:inherit}
+  .b-text{border:0; background:transparent; color:var(--ink3); font-size:12px;
+    padding:4px 0; cursor:pointer; text-align:left; font-family:inherit}
+  .b-text.danger{color:var(--danger)}
+
+  .payform{margin-top:8px; display:flex; gap:6px; align-items:flex-end; flex-wrap:wrap}
+  .payform input{border:1px solid var(--line); border-radius:6px; height:30px;
+    padding:4px 8px; font-size:12px; font-family:var(--mono); width:104px}
+  .payform input[type=date]{width:126px; font-family:inherit}
+
+  .d-foot{border-top:1px solid var(--line); padding:10px 16px 14px; background:#fff; flex:none}
+  .add-form{display:none; gap:8px; margin-top:10px; flex-wrap:wrap}
+  .add-form.open{display:flex}
+  .field{display:flex; flex-direction:column; gap:4px}
+  .field label{font-size:11px; color:var(--ink3)}
+  .field input,.field select{border:1px solid var(--line); border-radius:6px;
+    padding:7px 8px; font-size:12px; font-family:inherit; color:var(--ink);
+    background:#fff; height:32px}
+  .field.grow{flex:1; min-width:120px}
+  .add-actions{display:flex; gap:8px; align-items:flex-end}
+
+  .scrim{position:fixed; inset:0; background:rgba(16,26,53,.18);
+    opacity:0; pointer-events:none; transition:opacity .16s ease; z-index:9}
+  .scrim.on{opacity:1; pointer-events:auto}
+
+  .mask{position:fixed; inset:0; background:rgba(16,26,53,.28); display:none;
+    align-items:center; justify-content:center; z-index:20}
+  .mask.on{display:flex}
+  .modal{width:600px; background:#fff; border-radius:12px; overflow:hidden;
+    max-height:88vh; display:flex; flex-direction:column}
+  .m-head{display:flex; align-items:center; padding:14px 18px; border-bottom:1px solid var(--line)}
+  .m-head .t{font-size:14px; font-weight:500}
+  .m-head .x{margin-left:auto; color:var(--ink3); font-size:16px; cursor:pointer; line-height:1}
+  .m-body{padding:16px 18px; overflow-y:auto}
+  .m-foot{display:flex; align-items:center; gap:8px; padding:12px 18px;
+    border-top:1px solid var(--line); background:#fbfcfe}
+  .m-foot .tip{font-size:11px; color:var(--ink3); margin-right:auto; line-height:1.5}
+
+  .sec{margin-bottom:16px}
+  .sec:last-child{margin-bottom:0}
+  .sec > .label{font-size:11px; color:var(--ink3); margin-bottom:6px}
+  .seg{display:inline-flex; border:1px solid var(--line); border-radius:7px; overflow:hidden}
+  .seg button{border:0; background:#fff; color:var(--ink2); font-size:12px;
+    padding:6px 14px; cursor:pointer; font-family:inherit}
+  .seg button + button{border-left:1px solid var(--line)}
+  .seg button.on{background:var(--brand); color:#fff}
+
+  .drop{border:1px dashed #cdd6e6; border-radius:10px; padding:22px 16px;
+    text-align:center; background:#fbfcff}
+  .drop .big{font-size:13px; color:var(--ink2)}
+  .drop .small{font-size:11px; color:var(--ink3); margin-top:6px}
+  .drop .row2{display:flex; gap:8px; justify-content:center; margin-top:12px; align-items:center}
+  .paste-btn{font-size:12px; color:var(--brand); background:none; border:0;
+    cursor:pointer; padding:0; font-family:inherit}
+  .paste-box{display:none; margin-top:10px}
+  .paste-box.on{display:block}
+  .paste-box textarea{width:100%; height:80px; border:1px solid var(--line);
+    border-radius:8px; padding:9px 10px; font-size:12px; font-family:var(--mono);
+    resize:vertical; color:var(--ink)}
+
+  .queue{margin-top:10px; border:1px solid var(--line); border-radius:8px; overflow:hidden}
+  .queue .item{display:flex; align-items:center; gap:8px; padding:8px 10px;
+    font-size:12px; border-bottom:1px solid var(--line2)}
+  .queue .item:last-child{border-bottom:0}
+  .queue .sz{color:var(--ink3); font-family:var(--mono); font-size:11px}
+  .queue .rm{margin-left:auto; color:var(--ink3); cursor:pointer; font-size:11px}
+
+  .result{margin-top:14px; border-radius:8px; padding:10px 12px; font-size:12px}
+  .result.ok{background:#eaf7ef; color:#14663a; border:1px solid #cfeadd}
+  .result.warn{background:#fdf6e8; color:#7a4d06; border:1px solid #f3e2bd; margin-top:8px}
+  .result .lines{margin-top:5px; font-size:11px; line-height:1.8; color:#7a5c17}
+  .result .more{font-size:11px; margin-top:4px; text-decoration:underline; cursor:pointer}
+
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:12px}
+  .f{display:flex; flex-direction:column; gap:5px}
+  .f label{font-size:11px; color:var(--ink3)}
+  .f label .req{color:var(--danger)}
+  .f input,.f select{border:1px solid var(--line); border-radius:7px; padding:8px 9px;
+    font-size:12px; font-family:inherit; color:var(--ink); background:#fff; height:34px}
+  .f .err{font-size:11px; color:var(--danger)}
+  .f.wide{grid-column:1 / -1}
+</style>
+</head>
+<body>
+
+<div class="stage" id="stage">
+  <div class="stage-top">
+    <h1>台账</h1>
+    <div class="meta">250 份 · 未收 12,345,678.90</div>
+    <button class="ghost" id="btnImp">导入</button>
+    <button class="ghost" id="btnNew">新增登记</button>
+  </div>
+
+  <div class="ghost-table" style="position:relative">
+    <div class="pool-bar">
+      <span class="pool-name" id="poolName">池一</span>
+      <span class="pool-count" id="poolCount">18 份</span>
+      <span class="lib-chip">示例库 · 18 条 ▾</span>
+      <button class="pool-more" id="poolMore" title="池设置">⋯</button>
+      <div class="pmenu" id="poolMenu">
+        <button id="pmRename">改 名</button>
+        <button id="pmCreate">新建池</button>
+        <button class="danger" id="pmDelete">删除池</button>
+      </div>
+    </div>
+    <div class="ghost-row head">
+      <div>#</div><div>编号</div><div>项目名称</div><div>片区</div>
+      <div class="num">合同额</div><div class="num">已收</div><div class="num">未收</div>
+      <div class="num">发票未收</div><div>进度</div><div>节点</div><div></div>
+    </div>
+    <div id="rows"></div>
+  </div>
+
+  <div class="foot-note">
+    点「节点」后有一层淡遮罩盖住页面，<b>点遮罩只关闭、不会顺手点到下面的按钮</b>（要换合同就再点一次「节点」）。<br>
+    抽屉固定在视口右侧，节点多时列表单独滚，页面本身在抽屉打开时不滚。按 <span class="kbd">Esc</span> 也能关。
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+
+<aside class="drawer" id="drawer">
+  <div class="d-head">
+    <div class="d-title">
+      <span class="cid" id="dCid">XM-2025-001</span>
+      <span class="d-pool" id="dPool">池一</span>
+      <span class="x" id="dClose">×</span>
+    </div>
+    <div class="d-name" id="dName"></div>
+    <div class="d-nums">
+      <div><div class="k">合同额</div><div class="v" id="hAmount">0.00</div></div>
+      <div><div class="k">已收</div><div class="v" id="h-paid">0.00</div></div>
+      <div><div class="k">差额</div><div class="v" id="h-diff">—</div></div>
+    </div>
+    <div class="d-hint" id="h-hint"></div>
+  </div>
+
+  <div class="d-list" id="list"></div>
+
+  <div class="d-foot">
+    <button class="b-ghost" id="addOpen" style="width:100%">＋ 添加节点</button>
+    <div class="add-form" id="addForm">
+      <div class="field grow"><label>节点名称</label>
+        <select id="nName"><option>预付款</option><option>进度款</option><option>尾款</option>
+          <option>质保金</option><option>其他</option></select>
+      </div>
+      <div class="field" style="width:104px"><label>金额</label><input id="nAmt" placeholder="0.00"></div>
+      <div class="field" style="width:126px"><label>应付日</label><input id="nDue" type="date"></div>
+      <div class="add-actions"><button class="b-primary" id="nSave">保存</button></div>
+    </div>
+  </div>
+</aside>
+
+<div class="mask" id="createMask">
+  <div class="modal" style="width:460px">
+    <div class="m-head"><span class="t">新建池</span><span class="x" data-close>×</span></div>
+    <div class="m-body">
+      <div class="f"><label>池名称</label><input id="newPoolName" placeholder="例如：池二 / 2026 新签"></div>
+      <div class="warn-box" style="margin-top:12px">
+        新建后是一个空池，与现有池同栏同筛选；导入时在「选择池」里能选到它。
+      </div>
+    </div>
+    <div class="m-foot">
+      <span class="tip">名称可以随时改，不影响数据</span>
+      <button class="b-ghost" data-close>取消</button>
+      <button class="b-primary" id="createOk">创建</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="delMask">
+  <div class="modal" style="width:460px">
+    <div class="m-head"><span class="t">删除池</span><span class="x" data-close>×</span></div>
+    <div class="m-body">
+      <div class="danger-box">
+        池「池一」里还有 <b>18 份合同</b>，不能删除。<br>
+        要删这个池，先把合同导到别的池，或者把合同删掉。
+      </div>
+      <div class="f" style="margin-top:14px">
+        <label>确认删除请输入池名称</label>
+        <input id="delPoolName" placeholder="池一" disabled>
+      </div>
+    </div>
+    <div class="m-foot">
+      <button class="b-ghost" data-close>知道了</button>
+      <button class="b-primary" id="delPoolOk" disabled style="opacity:.5">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="impMask">
+  <div class="modal">
+    <div class="m-head"><span class="t">导入数据</span><span class="x" data-close>×</span></div>
+    <div class="m-body">
+      <div class="sec">
+        <div class="label">导入到哪个池</div>
+        <div class="seg"><button class="on">池一</button><button>池二</button></div>
+      </div>
+      <div class="sec">
+        <div class="label">选择来源</div>
+        <div class="drop">
+          <div class="big">把 Excel 文件拖到这里</div>
+          <div class="small">支持 .xlsx / .xls / .csv，可多选，也可以整个文件夹拖进来</div>
+          <div class="row2">
+            <button class="b-ghost">选择文件</button>
+            <button class="b-ghost">选择文件夹</button>
+            <button class="paste-btn" id="pasteToggle">或者粘贴表格文本</button>
+          </div>
+        </div>
+        <div class="queue">
+          <div class="item"><span>示例台账_2026.xlsx</span>
+            <span class="sz">1 个工作表 · 248 KB</span><span class="rm">移除</span></div>
+        </div>
+        <div class="paste-box" id="pasteBox">
+          <textarea placeholder="合同编号,项目名称,甲方全称,合同金额,签订日期,验收合格日&#10;HT-2026-001,××监理合同,××城投公司,860000,2025-06-01,2025-08-01"></textarea>
+        </div>
+      </div>
+      <div class="result ok">
+        导入完成：新增 250 条 · 建应收节点 250 个 · 跳过 0 条
+        <div class="lines">来自「01 项目主档」工作表 · 金额合计 12,345,678.90</div>
+      </div>
+      <div class="result warn">
+        有 16 条合同的金额与源表不一致
+        <div class="lines">这些行的「实际合同额」写的是中标下浮率（如 25%），系统按 0 元入库</div>
+        <div class="more">展开查看这 16 条 →</div>
+      </div>
+    </div>
+    <div class="m-foot">
+      <span class="tip">导入是纯追加，不会覆盖已有数据；<br>同一编号重复导入会产生两条</span>
+      <button class="b-ghost" data-close>取消</button>
+      <button class="b-primary">开始导入</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="newMask">
+  <div class="modal">
+    <div class="m-head"><span class="t">新增合同登记</span><span class="x" data-close>×</span></div>
+    <div class="m-body">
+      <div class="sec">
+        <div class="label">登记到哪个池</div>
+        <div class="seg"><button class="on">池一</button><button>池二</button></div>
+      </div>
+      <div class="sec grid2">
+        <div class="f wide"><label>项目名称 <span class="req">*</span></label>
+          <input value="示例项目A · 河道水质提升工程（监理）"></div>
+        <div class="f"><label>业主</label><input value="示例业主单位"></div>
+        <div class="f"><label>所属片区</label>
+          <select><option>片区一</option><option>片区二</option><option>片区三</option><option>片区四</option>
+            <option>片区五</option><option>片区六</option>
+            <option>／ 无片区（已完成项目）</option></select></div>
+        <div class="f"><label>实际合同额 <span class="req">*</span></label>
+          <input value="1,200,000.00" style="font-family:var(--mono)">
+          <span class="err">金额格式不对：请只填数字</span></div>
+        <div class="f"><label>签订日期</label><input type="date" value="2019-05-20"></div>
+      </div>
+    </div>
+    <div class="m-foot">
+      <span class="tip">登记后写入所选池，编号在池内自动顺延</span>
+      <button class="b-ghost" data-close>取消</button>
+      <button class="b-primary">登记合同</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  var CONTRACTS = [
+    {cid:'XM-2025-001', pool:'池一', name:'示例项目A · 河道水质提升工程（监理）',
+      amount:1200000.00, area:'片区一', prog:'已完结'},
+    {cid:'XM-2025-002', pool:'池一', name:'示例项目B · 供水隧洞衬砌处理（监理）',
+      amount:860000.00, area:'片区一', prog:'在建'},
+    {cid:'XM-2025-003', pool:'池一', name:'示例项目C · 片区排水改造（监理）',
+      amount:320000.00, area:'片区二', prog:'待验收'}
+  ];
+  for (var k = 4; k <= 18; k++){
+    CONTRACTS.push({cid:'XM-2025-' + String(k).padStart(3,'0'), pool:'池一',
+      name:'示例项目 ' + String.fromCharCode(64 + k) + ' · 管网完善工程（监理）',
+      amount: 200000 + k * 15000,
+      area: ['片区一','片区二','片区三','片区四'][k % 4], prog:'在建'});
+  }
+
+  var NODES = {
+    0:[
+      {name:'预付款', src:'导入', amount:360000.00, due:'2025-03-31', pays:[{d:'2025-04-02',a:360000.00,who:'张明'}]},
+      {name:'进度款', src:'手动', amount:480000.00, due:'2025-09-30', pays:[{d:'2025-10-08',a:480000.00,who:'张明'}]},
+      {name:'进度款', src:'手动', amount:60000.00,  due:'2025-12-31', pays:[{d:'2026-01-05',a:65000.00,who:'张明'}]},
+      {name:'尾款',   src:'手动', amount:240000.00, due:'2026-06-30', pays:[{d:'2026-07-02',a:100000.00,who:'张明'}]},
+      {name:'进度款', src:'手动', amount:7500.00, due:'2026-09-30', pays:[]},
+      {name:'进度款', src:'手动', amount:7500.00, due:'2026-12-31', pays:[]},
+      {name:'尾款',   src:'手动', amount:7500.00, due:'2027-03-31', pays:[]},
+      {name:'质保金', src:'手动', amount:7500.00, due:'2027-06-30', pays:[]},
+      {name:'进度款', src:'手动', amount:7500.00, due:'2027-09-30', pays:[]},
+      {name:'尾款',   src:'手动', amount:7500.00, due:'2027-12-31', pays:[]},
+      {name:'进度款', src:'手动', amount:7500.00, due:'2028-03-31', pays:[]},
+      {name:'尾款',   src:'手动', amount:7500.00, due:'2028-06-30', pays:[]}
+    ],
+    1:[{name:'合同款', src:'导入', amount:860000.00, due:'', pays:[{d:'2026-06-30',a:200000.00,who:'张明'}]}],
+    2:[{name:'预付款', src:'导入', amount:160000.00, due:'2026-09-30', pays:[]},
+       {name:'尾款',   src:'导入', amount:160000.00, due:'2027-03-31', pays:[]}]
+  };
+  for (var j = 3; j < CONTRACTS.length; j++){
+    NODES[j] = [{name:'合同款', src:'导入', amount:CONTRACTS[j].amount, due:'', pays:[]}];
+  }
+
+  var cur = -1, openIdx = -1, payingIdx = -1;
+
+  function money(n){ return Number(n).toLocaleString('zh-CN',{minimumFractionDigits:2, maximumFractionDigits:2}); }
+  function paidOf(n){ return n.pays.reduce(function(a,p){ return a + p.a; }, 0); }
+  function okCount(nodes){
+    return nodes.filter(function(n){
+      return n.amount > 0 && paidOf(n) >= n.amount - 1e-9;
+    }).length;
+  }
+  function statusOf(n){
+    var p = paidOf(n), a = n.amount;
+    if (a > 0 && p > a + 1e-9) return ['p-over','超收'];
+    if (a > 0 && Math.abs(p - a) < 1e-9) return ['p-done','已收'];
+    if (p > 0) return ['p-part','部分'];
+    return ['p-none','未收'];
+  }
+
+  function renderRows(){
+    document.getElementById('rows').innerHTML = CONTRACTS.map(function(c, i){
+      var nodes = NODES[i];
+      var paid = nodes.reduce(function(a,n){ return a + paidOf(n); }, 0);
+      var unpaid = Math.max(0, c.amount - paid);
+      return '<div class="ghost-row" data-c="' + i + '">'
+        + '<div>' + (i+1) + '</div><div>' + c.cid + '</div>'
+        + '<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + c.name + '</div>'
+        + '<div>' + c.area + '</div>'
+        + '<div class="num">' + money(c.amount) + '</div>'
+        + '<div class="num">' + money(paid) + '</div>'
+        + '<div class="num">' + money(unpaid) + '</div>'
+        + '<div class="num">' + money(unpaid) + '</div>'
+        + '<div>' + c.prog + '</div>'
+        + '<button class="btn-node'
+          + (okCount(nodes) === nodes.length ? ' done' : '')
+          + (i === cur ? ' on' : '') + '" data-open="' + i + '">'
+          + '节点 ' + okCount(nodes) + '/' + nodes.length + '</button><div></div>'
+        + '</div>';
+    }).join('');
+  }
+
+  function renderDrawer(){
+    var c = CONTRACTS[cur], nodes = NODES[cur];
+    document.getElementById('dCid').textContent = c.cid;
+    document.getElementById('dPool').textContent = c.pool;
+    document.getElementById('dName').textContent = c.name;
+    document.getElementById('hAmount').textContent = money(c.amount);
+
+    document.getElementById('list').innerHTML = nodes.map(function(n, i){
+      var st = statusOf(n), open = (i === openIdx);
+      var html = '<div class="node-row' + (open ? ' open' : '') + '" data-i="' + i + '">'
+        + '<span class="caret">›</span>'
+        + '<span class="node-name"><b>' + n.name + '</b><span class="src">' + n.src + '</span></span>'
+        + '<span class="node-amt">' + money(n.amount) + '</span>'
+        + '<span class="node-paid">' + money(paidOf(n)) + '</span>'
+        + '<span class="pill ' + st[0] + '">' + st[1] + '</span></div>';
+
+      if (open){
+        var pays = n.pays.length
+          ? n.pays.map(function(p, k){
+              return '<div class="pay-line"><span class="d">' + p.d + '</span>'
+                + '<span class="a">' + money(p.a) + '</span>'
+                + '<span class="who">' + p.who + '</span>'
+                + '<span class="act" data-rmpay="' + i + ':' + k + '">删</span></div>';
+            }).join('')
+          : '<div class="pay-empty">还没有收款记录</div>';
+        var form = (payingIdx === i)
+          ? '<div class="payform"><input id="payAmt" placeholder="到账金额">'
+            + '<input id="payDate" type="date" value="2026-11-18">'
+            + '<button class="b-primary" data-savepay="' + i + '">确定</button>'
+            + '<button class="b-text" data-cancelpay="1">取消</button></div>'
+          : '';
+        html += '<div class="node-body"><div class="nb-grid"><div>'
+          + '<div class="nb-fields"><span>应付日 <b>' + (n.due || '—') + '</b></span>'
+          + '<span>收款笔数 <b>' + n.pays.length + '</b></span></div>'
+          + '<div class="pays-title">收款记录</div>' + pays + form
+          + '</div><div class="nb-acts">'
+          + '<button class="b-primary" data-pay="' + i + '">新增收款</button>'
+          + '<button class="b-ghost" data-att="' + i + '">上传凭证</button>'
+          + '<button class="b-text" data-edit="' + i + '">修改节点</button>'
+          + (n.src === '手动' ? '<button class="b-text danger" data-del="' + i + '">删除节点</button>' : '')
+          + '</div></div></div>';
+      }
+      return html;
+    }).join('');
+
+    var totalPaid = nodes.reduce(function(a,n){ return a + paidOf(n); }, 0);
+    var totalAmt = nodes.reduce(function(a,n){ return a + n.amount; }, 0);
+    document.getElementById('h-paid').textContent = money(totalPaid);
+    var diff = totalPaid - c.amount, dEl = document.getElementById('h-diff');
+    if (Math.abs(diff) < 1e-9) { dEl.textContent = '已收满'; dEl.className = 'v'; }
+    else if (diff > 0) { dEl.textContent = '超收 ' + money(diff); dEl.className = 'v ok'; }
+    else { dEl.textContent = '还差 ' + money(-diff); dEl.className = 'v danger'; }
+    var gap = totalAmt - c.amount;
+    document.getElementById('h-hint').textContent = Math.abs(gap) < 1e-9
+      ? '' : '节点金额合计 ' + money(totalAmt) + '，与合同额差 ' + money(gap);
+  }
+
+  var sbw = window.innerWidth - document.documentElement.clientWidth;
+
+  function openFor(i){
+    var same = (cur === i);
+    cur = i; openIdx = -1; payingIdx = -1;
+    if (!same) document.getElementById('list').scrollTop = 0;
+    document.getElementById('addForm').classList.remove('open');
+    document.getElementById('addOpen').textContent = '＋ 添加节点';
+    document.getElementById('drawer').classList.add('on');
+    document.getElementById('scrim').classList.add('on');
+    document.body.style.overflow = 'hidden';
+    document.body.style.paddingRight = sbw + 'px';
+    renderRows(); renderDrawer();
+  }
+  function closeDrawer(){
+    document.getElementById('drawer').classList.remove('on');
+    document.getElementById('scrim').classList.remove('on');
+    document.body.style.overflow = '';
+    document.body.style.paddingRight = '';
+    cur = -1; renderRows();
+  }
+
+  document.getElementById('scrim').addEventListener('click', function(e){
+    e.stopPropagation();
+    closeDrawer();
+  });
+  document.getElementById('stage').addEventListener('click', function(e){
+    var b = e.target.closest('[data-open]');
+    if (b){ e.stopPropagation(); openFor(Number(b.dataset.open)); return; }
+  });
+  document.getElementById('dClose').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeDrawer(); });
+
+  document.getElementById('list').addEventListener('click', function(e){
+    var t = e.target;
+    if (t.dataset.rmpay){
+      var p = t.dataset.rmpay.split(':');
+      NODES[cur][Number(p[0])].pays.splice(Number(p[1]), 1);
+      renderRows(); renderDrawer(); return;
+    }
+    if (t.dataset.pay){ payingIdx = Number(t.dataset.pay); openIdx = payingIdx;
+      renderRows(); renderDrawer();
+      var a = document.getElementById('payAmt'); if (a) a.focus(); return; }
+    if (t.dataset.cancelpay){ payingIdx = -1; renderDrawer(); return; }
+    if (t.dataset.savepay){
+      var i = Number(t.dataset.savepay);
+      var amt = Number((document.getElementById('payAmt').value || '').replace(/,/g,''));
+      var d = document.getElementById('payDate').value || '2026-11-18';
+      if (!amt && amt !== 0) { alert('请填到账金额'); return; }
+      NODES[cur][i].pays.push({d:d, a:amt, who:'张明'});
+      payingIdx = -1; renderRows(); renderDrawer(); return;
+    }
+    if (t.dataset.del){
+      var i2 = Number(t.dataset.del);
+      if (confirm('删除「' + NODES[cur][i2].name + '」这个节点？它的收款记录会一起删掉。')) {
+        NODES[cur].splice(i2, 1); openIdx = -1; renderRows(); renderDrawer();
+      }
+      return;
+    }
+    var row = t.closest('.node-row');
+    if (row){
+      var i3 = Number(row.dataset.i);
+      openIdx = (openIdx === i3) ? -1 : i3;
+      payingIdx = -1;
+      renderDrawer();
+      var body = document.querySelectorAll('.node-body')[i3];
+      if (openIdx !== -1 && body){
+        var listEl = document.getElementById('list');
+        var br = body.getBoundingClientRect(), lr = listEl.getBoundingClientRect();
+        if (br.bottom > lr.bottom - 8) listEl.scrollTop += (br.bottom - lr.bottom + 12);
+      }
+    }
+  });
+
+  document.getElementById('addOpen').addEventListener('click', function(){
+    var f = document.getElementById('addForm');
+    f.classList.toggle('open');
+    this.textContent = f.classList.contains('open') ? '收起' : '＋ 添加节点';
+  });
+  document.getElementById('nSave').addEventListener('click', function(){
+    var name = document.getElementById('nName').value;
+    var amt = Number((document.getElementById('nAmt').value || '').replace(/,/g,''));
+    var due = document.getElementById('nDue').value || '';
+    if (!amt) { alert('请填金额'); return; }
+    NODES[cur].push({name:name, src:'手动', amount:amt, due:due, pays:[]});
+    openIdx = NODES[cur].length - 1;
+    document.getElementById('nAmt').value = '';
+    document.getElementById('nDue').value = '';
+    renderRows(); renderDrawer();
+    var listEl = document.getElementById('list');
+    listEl.scrollTop = listEl.scrollHeight;
+  });
+
+  var menu = document.getElementById('poolMenu');
+  document.getElementById('poolMore').addEventListener('click', function(e){
+    e.stopPropagation(); menu.classList.toggle('on');
+  });
+  document.addEventListener('click', function(e){
+    if (!e.target.closest('.pmenu') && !e.target.closest('#poolMore')) menu.classList.remove('on');
+  });
+
+  document.getElementById('pmRename').addEventListener('click', function(){
+    menu.classList.remove('on');
+    var el = document.getElementById('poolName');
+    var old = el.textContent;
+    var inp = document.createElement('input');
+    inp.className = 'pool-name-input'; inp.value = old;
+    el.replaceWith(inp); inp.focus(); inp.select();
+    function done(save){
+      var v = (inp.value || '').trim();
+      var span = document.createElement('span');
+      span.className = 'pool-name'; span.id = 'poolName';
+      span.textContent = (save && v) ? v : old;
+      inp.replaceWith(span);
+    }
+    inp.addEventListener('keydown', function(ev){
+      if (ev.key === 'Enter') done(true);
+      if (ev.key === 'Escape') done(false);
+    });
+    inp.addEventListener('blur', function(){ done(true); });
+  });
+
+  document.getElementById('pmCreate').addEventListener('click', function(){
+    menu.classList.remove('on');
+    document.getElementById('createMask').classList.add('on');
+  });
+  document.getElementById('pmDelete').addEventListener('click', function(){
+    menu.classList.remove('on');
+    document.getElementById('delMask').classList.add('on');
+  });
+  document.getElementById('createOk').addEventListener('click', function(){
+    var v = (document.getElementById('newPoolName').value || '').trim();
+    if (!v) { alert('请填池名称'); return; }
+    document.getElementById('createMask').classList.remove('on');
+    document.getElementById('poolName').textContent = v;
+    document.getElementById('poolCount').textContent = '0 份 · 空池';
+  });
+  document.getElementById('pmRename').addEventListener('click', function(){ menu.classList.remove('on'); });
+
+  document.getElementById('btnImp').addEventListener('click', function(){
+    document.getElementById('impMask').classList.add('on');
+  });
+  document.getElementById('btnNew').addEventListener('click', function(){
+    document.getElementById('newMask').classList.add('on');
+  });
+  document.querySelectorAll('.mask').forEach(function(m){
+    m.addEventListener('click', function(e){
+      if (e.target === m || e.target.hasAttribute('data-close')) m.classList.remove('on');
+    });
+  });
+  document.querySelectorAll('.seg').forEach(function(seg){
+    seg.querySelectorAll('button').forEach(function(b){
+      b.addEventListener('click', function(){
+        seg.querySelectorAll('button').forEach(function(x){ x.classList.remove('on'); });
+        b.classList.add('on');
+      });
+    });
+  });
+  document.getElementById('pasteToggle').addEventListener('click', function(){
+    document.getElementById('pasteBox').classList.toggle('on');
+  });
+
+  renderRows();
+</script>
+</body>
+</html>

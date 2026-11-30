@@ -1,0 +1,68 @@
+# ⚠️ 已废弃（2026-11-16 归档）：这是 2026-10-22 的单容器方案（`build: .`、镜像 1.2.0、
+# 没有 MySQL 服务），已被 deploy/docker-compose.yml（应用 + MySQL 双容器）取代。
+# 仅留作历史参考，**不要直接使用**。
+
+# 合同催收管理系统 —— 单机 Docker 部署（2026-10-22）
+#
+# 用法（在云服务器上，把整个项目目录传上来后执行）：
+#   mkdir -p data/{台账,附件,文书草稿,备份,runtime}
+#   # 把本机 runtime/config.json 放进 data/runtime/（里面是模型通道密钥，不要打进镜像）
+#   docker compose up -d --build
+#   docker compose logs -f          # 看启动日志
+#   curl http://127.0.0.1:8771/healthz
+#
+# 安全说明：
+#   · 端口默认只绑 127.0.0.1 —— 公网必须经反向代理（见 docker-compose.tls.yml）访问，
+#     否则把 8771 直接暴露到公网等于把一个没有登录口令的后台挂上去。
+#   · 需要在局域网/自己电脑上先试用，把 ports 改成 "8771:8771"，并只放行自己的 IP。
+services:
+  app:
+    build: .
+    image: htcc:1.2.0
+    container_name: htcc-app
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:8771:8771"     # ← 只给本机反代用；直连测试改成 "8771:8771"
+
+    environment:
+      TZ: Asia/Shanghai
+      APP_HOST: 0.0.0.0           # 容器内必须 0.0.0.0，否则宿主转发不进来
+      APP_PORT: "8771"
+      PYTHONUNBUFFERED: "1"
+
+    volumes:
+      # 数据卷：容器可重建，数据不丢。左列是宿主机目录，先建好并 chown 给 uid 10001。
+      - ./data/台账:/app/台账
+      - ./data/附件:/app/附件
+      - ./data/文书草稿:/app/文书草稿
+      - ./data/备份:/app/备份
+      - ./data/runtime:/app/runtime    # 含 config.json（模型密钥）+ 向量索引
+
+    # —— 容器加固 ——
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: false                    # 台账/附件要写盘，不能只读
+    tmpfs:
+      - /tmp:size=64m
+
+    # CPU / 内存上限：防止一次大表导入把整机内存吃光
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: "1.5"
+
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8771/healthz', timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+    logging:                            # 日志滚动，避免把磁盘写满
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"

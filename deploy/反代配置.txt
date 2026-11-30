@@ -1,0 +1,120 @@
+# 反代配置（Caddy）
+
+现有 Caddyfile：`/etc/caddy/Caddyfile`
+现有域名：`szjzsz.com.cn`、`lantai.szjzsz.com.cn`、`tbz.szjzsz.com.cn`、`www.szjzsz.com.cn`
+本机公网 IP：`111.230.142.30`
+
+---
+
+## 一、先加 DNS 记录
+
+腾讯云控制台 → DNSPod → `szjzsz.com.cn` → 添加记录：
+
+| 主机记录 | 记录类型 | 记录值 | TTL |
+|---|---|---|---|
+| `htcs` | A | `111.230.142.30` | 600 |
+
+等 1–5 分钟，验证：
+
+```bash
+ping htcs.szjzsz.com.cn
+```
+
+能解析到 111.230.142.30 再继续。
+
+---
+
+## 二、申请证书（腾讯云免费证书）
+
+控制台 → SSL 证书 → 申请免费证书 → 域名填 `htcs.szjzsz.com.cn` → 验证方式选 DNS（自动）→ 签发后下载 **Nginx 格式**。
+
+会得到两个文件：
+
+```
+htcs.szjzsz.com.cn_bundle.crt
+htcs.szjzsz.com.cn.key
+```
+
+传到服务器（跟 lantai 的放一起，保持同一套目录习惯）：
+
+```bash
+sudo mkdir -p /opt/jzsz-web-2.0/ssl/htcc
+# 从你电脑上传
+scp htcs.szjzsz.com.cn_bundle.crt htcs.szjzsz.com.cn.key \
+    wangkaiyu@111.230.142.30:/tmp/
+# 在服务器上移动并收紧权限
+sudo mv /tmp/htcs.szjzsz.com.cn_bundle.crt /tmp/htcs.szjzsz.com.cn.key /opt/jzsz-web-2.0/ssl/htcc/
+sudo chmod 600 /opt/jzsz-web-2.0/ssl/htcc/*.key
+sudo chmod 644 /opt/jzsz-web-2.0/ssl/htcc/*.crt
+```
+
+---
+
+## 三、改 Caddyfile（先备份）
+
+```bash
+sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak.$(date +%F-%H%M)
+```
+
+在文件**末尾追加**这一段（写法与 lantai 保持一致）：
+
+```caddyfile
+# 合同催收管理系统（2026-10-27 新增）
+htcs.szjzsz.com.cn {
+	tls /opt/jzsz-web-2.0/ssl/htcc/htcs.szjzsz.com.cn_bundle.crt /opt/jzsz-web-2.0/ssl/htcc/htcs.szjzsz.com.cn.key
+	respond /favicon.ico 204
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	reverse_proxy 127.0.0.1:8771
+}
+```
+
+---
+
+## 四、校验并生效
+
+```bash
+sudo caddy validate --config /etc/caddy/Caddyfile
+```
+
+看到 `Valid configuration` 再执行：
+
+```bash
+sudo systemctl reload caddy
+```
+
+**用 reload，不要 restart** —— reload 不会中断现有站点（bid / lantai / tbz）。
+
+---
+
+## 五、验证
+
+```bash
+curl -I https://htcs.szjzsz.com.cn/healthz
+```
+
+返回 `HTTP/2 200` 且带 `content-type: application/json` 即通。
+浏览器打开 `https://htcs.szjzsz.com.cn` 应该看到登录页。
+
+---
+
+## 六、出问题怎么退
+
+```bash
+sudo cp /etc/caddy/Caddyfile.bak.<刚才那个时间戳> /etc/caddy/Caddyfile
+sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+只回滚这一个文件，不影响其他站点。
+
+---
+
+## 注意
+
+- **不要在 Caddy 里绑 0.0.0.0:8771**，容器已经只监听 127.0.0.1，公网只经 Caddy。
+- `:80` 那段全局跳转会把 http 请求引导到 https，访问 `http://htcs.szjzsz.com.cn` 会自动跳安全地址。
+- 如果证书到期（腾讯云免费证书 1 年），重下证书覆盖同名文件后 `systemctl reload caddy` 即可。

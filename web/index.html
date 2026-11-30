@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>合同催收管理系统 1.2.204</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="icon" href="data:,">   <!-- 空图标：避免浏览器自动请求 /favicon.ico 在控制台留下 404 -->
+<script src="/vendor/echarts.min.js"></script>
+<script>window.echarts || document.write('<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"><\/script>')</script>
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">CT</div>
+      <div class="brand-text"><strong>合同催收管理系统</strong><span id="brand-sub">DeepSeek 模型服务</span></div>
+    </div>
+    <div class="nav-item active" data-view="chat"><span class="dot"></span>智能工作台</div>
+    <div class="nav-item" data-view="ledger"><span class="dot"></span>台账与数据</div>
+    <div class="nav-item" data-view="workbench"><span class="dot"></span>催收作战台</div>
+    <div class="nav-item" data-view="dashboard"><span class="dot"></span>驾驶舱看板</div>
+    <div class="nav-item" data-view="drafts"><span class="dot"></span>文书工作台</div>
+    <!-- 系统与设置：2026-11-28 页面化。子项 = 独立页面，不再 scrollIntoView 到同一张长页 -->
+    <div class="nav-group open" data-group="settings">
+      <div class="nav-item" data-view="settings"><span class="dot"></span>系统与设置<span class="nav-caret" aria-hidden="true"></span></div>
+      <nav class="nav-sub" id="nav-sub-settings" aria-label="设置页面">
+        <div class="nav-sub-item active" data-settings-page="perm" data-target="set-perm">权限分配</div>
+        <div class="nav-sub-item super-only" data-settings-page="model" data-target="set-model">模型通道</div>
+        <div class="nav-sub-item super-only" data-settings-page="ima" data-target="set-ima">ima 知识库</div>
+        <div class="nav-sub-item" data-settings-page="vector" data-target="set-vector">向量通道</div>
+        <div class="nav-sub-item" data-settings-page="audit" data-target="set-audit">操作日志</div>
+        <div class="nav-sub-item super-only" data-settings-page="provider" data-target="set-provider">Provider 诊断</div>
+      </nav>
+    </div>
+    <div class="sidebar-foot">全草稿模式 · 对外动作人工执行<br><span id="foot-version">v1.2.204</span></div>
+  </aside>
+  <div class="nav-scrim" id="nav-scrim" hidden></div>
+
+  <div class="main">
+    <div class="topbar">
+      <!-- 2026-11-20：窄屏（≤900px）侧栏收进抽屉，这里给一个唤出按钮；桌面隐藏 -->
+      <button class="btn nav-toggle" id="nav-toggle" type="button" aria-label="菜单"
+              style="padding:4px 9px;font-size:15px;line-height:1">☰</button>
+      <h1 id="view-title">智能工作台</h1>
+      <span class="sub" id="view-sub">巡检 · 起草 · 门禁 · 人工执行</span>
+      <span class="spacer"></span>
+      <span class="pill" id="status-model">模型检测中</span>
+      <span class="pill" id="status-provider">DeepSeek</span>
+      <span class="pill mono" id="status-latency">-- ms</span>
+      <!-- 当前登录人 + 退出（2026-10-23）-->
+      <span class="pill" id="whoami" title="当前登录身份">—</span>
+      <button class="btn" id="logout-btn" type="button" style="padding:4px 10px;font-size:12px">退出</button>
+      <!-- 站内通知（2026-10-23）：全站唯一一个，所有页面共用 -->
+      <button class="bell" id="bell-btn" type="button" aria-label="通知" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M12 3a5 5 0 0 0-5 5v3.2c0 .6-.2 1.2-.6 1.7L5 15h14l-1.4-2.1a3 3 0 0 1-.6-1.7V8a5 5 0 0 0-5-5z"
+                fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M10 18a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span class="bell-badge" id="bell-badge" hidden>0</span>
+      </button>
+      <div class="bell-pop" id="bell-pop" hidden role="dialog" aria-label="消息"></div>
+      <!-- 发通知（2026-11-10）：铃铛右边，选项目 + 填内容 → 发送人和时间自动带上 -->
+      <button class="btn" id="send-btn" type="button" style="padding:4px 10px;font-size:12px">发通知</button>
+      <div class="send-pop" id="send-pop" hidden role="dialog" aria-label="发通知">
+        <div class="cq-pop-head">
+          <span class="cq-pop-title">发通知</span>
+          <button type="button" class="cq-pop-x" id="send-close" aria-label="关闭">×</button>
+        </div>
+        <div class="send-body">
+          <label class="send-label">项目<span class="muted">（只能选到自己负责范围内的）</span></label>
+          <div class="send-proj">
+            <input id="send-proj" placeholder="输入项目名称或编号，或点右边放大镜搜索" autocomplete="off">
+            <button type="button" class="send-search" id="send-proj-search" aria-label="搜索我的项目">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.8"></circle>
+                <path d="M15 15l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+              </svg>
+            </button>
+            <div class="send-sug" id="send-sug" hidden></div>
+          </div>
+          <label class="send-label">接收部门<span class="muted">（只发给本公司的对应部门）</span></label>
+          <div class="send-depts" id="send-depts">
+            <label class="send-dept"><input type="checkbox" value="hq" checked> 经营部</label>
+            <label class="send-dept"><input type="checkbox" value="leader" checked> 公司领导</label>
+            <label class="send-dept"><input type="checkbox" value="ent_admin" checked> 企业管理员</label>
+            <label class="send-dept" id="send-dept-super" hidden><input type="checkbox" value="super"> 超级管理员</label>
+          </div>
+          <label class="send-label">通知内容</label>
+          <textarea id="send-text" rows="4" placeholder="要通知这个项目的什么事…"></textarea>
+          <div class="send-foot">
+            <span class="muted" id="send-tip"></span>
+            <button class="btn primary" id="send-go" type="button">发送</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="content">
+      <!-- ================= 智能工作台 ================= -->
+      <section class="view active" id="view-chat">
+        <div class="card">
+          <h3>运行态势<span class="hint">合同 · 逾期 · 利息，一屏掌握</span></h3>
+          <!-- 4 个 KPI **并成一行**（2026-10-19 第三十二轮用户口径：「这四个标签并一行」）。
+               「知识库原文查询」卡已从右半幅挪到 AI 栏（见本 section 末尾）→ 这里不再需要 2×2 让位。 -->
+          <div class="grid grid-4" id="wb-kpis"></div>
+          <!-- 三个按钮排在 KPI 下面一行；巡检口径说明移到按钮下方整行 -->
+          <div class="row" id="wb-quick" style="margin-top:10px">
+            <div class="tool" id="wb-scope">
+              <button class="tool-btn" id="wb-scope-btn" type="button" data-label="统计口径">统计口径<span class="caret">▾</span></button>
+              <div class="tool-menu" id="wb-scope-menu" data-title="统计口径"></div>
+            </div>
+            <button class="btn primary" id="quick-patrol">立即巡检</button>
+            <button class="btn" id="quick-refresh">刷新态势</button>
+            <button class="btn" id="help-btn" type="button">使用须知</button>
+          </div>
+          <div class="muted" id="patrol-tip" style="margin-top:8px">巡检 = 四类扫描 → 驾驶舱快照（0 token）；只读，不改进出数据</div>
+        </div>
+        <!-- 「今日预警」卡已按用户要求整块删除（2026-10-15）；「合同概况」改为整幅一行 -->
+        <div class="card" style="margin-top:12px">
+          <h3>合同概况<span class="hint">点击序号载入对话上下文（鼠标停住可看合同编号）；点表头 ▾ 逐列筛选</span></h3>
+          <div class="row">
+            <button class="btn" id="wbc-clear" type="button" disabled>清除全部筛选</button>
+            <span class="muted" id="wbc-tip"></span>
+          </div>
+          <div class="row cq-chips" id="wbc-chips" hidden></div>
+          <div class="scroll" style="max-height:260px"><table id="wb-contracts" data-tf="wb"></table></div>
+        </div>
+                <!-- 2026-11-28 用户口径：AI 助手改成全局悬浮窗（右下角，可拖动），见 body 末尾。
+             这里只留一句指向说明，不再内嵌聊天区。 -->
+        <!-- 今日待办（2026-11-16 重做）：一份合同一行，按「红先 + 欠得多」排序。
+             原来是一条告警一行（132 条其实只有 32 个合同，同一份能刷 12 行）。
+             2026-11-28 用户口径：「我说这个位置放今日待办」—— 清单留在驾驶舱原位；
+             AI 悬浮窗里的「待办」只是同一份数据的精简视图，数据源仍是 /api/dashboard。 -->
+        <div class="card" style="margin-top:12px">
+          <h3>今日待办<span class="hint">一个合同一行；红→黄，同级按欠款从多到少</span></h3>
+          <div class="row"><span class="muted" id="dash-alert-tip"></span></div>
+          <div class="scroll" style="max-height:360px"><table id="dash-alerts"></table></div>
+        </div>
+      </section>
+
+      <!-- ================= 催收作战台 ================= -->
+      <section class="view" id="view-workbench">
+        <div class="card" id="c-queue">
+          <h3>催收队列<span class="hint">点表头 ▾ 逐列筛选（与源表 Excel 自动筛选同口径）</span></h3>
+          <div class="row" style="align-items:flex-end">
+            <div class="field" style="min-width:160px;margin:0"><label class="f">选择池</label>
+              <select id="cq-pool">
+                <option value="ledger"></option>
+                <option value="main"></option>
+              </select></div>
+            <button class="btn" id="cq-reload">刷新</button>
+            <button class="btn" id="cq-rebuild">按源表重建</button>
+            <button class="btn" id="cq-clear" type="button" disabled>清除全部筛选</button>
+            <span class="muted" id="cq-tip"></span>
+          </div>
+          <!-- 已生效的筛选条件（列间 AND、同列多值 OR，与源表一致）；点条目上的 × 逐条取消 -->
+          <div class="row cq-chips" id="cq-chips" hidden></div>
+          <!-- 催收队列是作战台首屏，比通用 .scroll 的 420px 更高；.scroll 的 max-height 会压回 420，两处都要写 -->
+          <div class="scroll" id="cq-scroll" style="margin-top:12px;max-height:520px"><table id="cq-table"></table></div>
+        </div>
+        <div class="card">
+          <h3>动作留痕</h3>
+          <div class="row" style="align-items:flex-end;margin-bottom:10px">
+            <div class="field" style="min-width:200px;margin:0"><label class="f">选择池</label>
+              <select id="ac-pool">
+                <option value="ledger"></option>
+                <option value="main"></option>
+              </select></div>
+            <span class="muted" id="ac-pool-tip">登记的动作写入所选池，并在下方「动作日志」按同一池查看</span>
+          </div>
+          <div class="grid grid-2">
+            <div class="field"><label class="f">合同</label><select id="ac-contract"></select></div>
+            <div class="field"><label class="f">动作类型</label>
+              <select id="ac-type">
+                <option value="DEMAND_LETTER">催款函（第一层书面催告，EMS+邮件双轨留痕）</option>
+                <option value="INVOICE">发票（开票催款留痕，随催款函一并留档）</option>
+                <option value="VISIT">上门拜访/现场谈判（函后3-5个工作日，模板D留痕）</option>
+                <option value="LAWYER_LETTER">律师函（函到期未付/明示拒付/逾期超60日触发）</option>
+                <option value="INSTALLMENT_AGREEMENT">书面分期承诺（须盖章签字+加速到期条款）</option>
+                <option value="COMPLAINT_MIIT">工信部违约拖欠投诉平台登记（逾期≥90天）</option>
+                <option value="COMPLAINT_12345">12345/营商环境专线投诉（留工单号）</option>
+                <option value="SUPERVISOR_LETTER">函告上级/行业主管部门与财政部门</option>
+                <option value="DC_TOUSU">国务院互联网+督查线索提交（金额≥100万且逾期≥180天）</option>
+                <option value="PAYMENT_ORDER">支付令申请（债权明确+可送达，15日异议期）</option>
+                <option value="PRESERVATION">诉前/诉讼保全（律师评估账户性质，需担保）</option>
+                <option value="LAWSUIT">民事诉讼（本金+逾期利息+律师费+诉讼费）</option>
+                <option value="ARBITRATION">仲裁（合同约定仲裁的不得直接起诉）</option>
+                <option value="FACTORING">应收账款保理/债权转让（7-9折，书面通知业主）</option>
+                <option value="RECONCILIATION">对账确权（条例16条，确权30日）</option>
+                <option value="PARTIAL_PAYMENT">部分回款（无争议部分先付，条例15条）</option>
+                <option value="DEBTOR_REFUSAL_STATED">业主明示拒付（人工确认，触发律师函升级）</option>
+              </select></div>
+            <div class="field"><label class="f">日期<span class="hint">动作执行日（默认今日）</span></label><input id="ac-date" placeholder="YYYY-MM-DD（默认今日）"></div>
+            <div class="field"><label class="f">回执凭证（EMS单号/平台登记号/案号）</label>
+              <input id="ac-confirm" placeholder="催收留痕即证据"></div>
+            <div class="field"><label class="f">构成时效中断</label>
+              <select id="ac-interrupt"><option value="1">是（签收/对账/还款/承诺/投诉/起诉）</option>
+                <option value="0">否（拒收/退回必须选否）</option></select></div>
+            <div class="field field-wide"><label class="f">备注</label>
+              <textarea id="ac-note" rows="3" placeholder="托词/谈判结论等（纯文字），推测信息标 source=unverified"></textarea></div>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="ac-submit">追加动作</button>
+            <button type="button" class="btn" id="ac-pdf-btn">上传PDF文件</button>
+            <span class="muted" id="ac-pdf-name"></span>
+            <span class="muted" id="ac-tip"></span>
+          </div>
+        </div>
+        <!-- 只读汇总表放在它的登记入口（上一张卡）正下方，登记完立刻就能看到 -->
+        <div class="card">
+          <h3>动作日志<span class="hint">登记入口在上方「动作留痕」</span></h3>
+          <div class="row alc-bar">
+            <div class="field" style="min-width:160px;margin:0"><label class="f">选择池</label>
+              <select id="alc-pool">
+                <option value="ledger"></option>
+                <option value="main"></option>
+              </select></div>
+            <button class="btn" id="alc-clear" type="button" disabled>清除全部筛选</button>
+            <span class="muted" id="alc-tip"></span>
+            <!-- 「删除」放在工具条最右＝表格「备注」列正上方那块空白处（2026-10-19 第三十五轮用户口径）。
+                 点一下进入删除模式（行内出现红色删除按钮），点表格以外空白处退出恢复原样。 -->
+            <button class="btn alc-del-toggle" id="alc-del" type="button"
+                    title="进入删除模式：下方每条记录右侧会出现删除按钮">删除</button>
+          </div>
+          <div class="row cq-chips" id="alc-chips" hidden></div>
+          <div class="scroll" style="max-height:420px"><table id="lg-actions" data-tf="al"></table></div>
+        </div>
+      </section>
+
+      <!-- ================= 驾驶舱看板 ================= -->
+      <section class="view" id="view-dashboard">
+        <!-- 顶部：左边 4 个 KPI（2×2），右边同尺寸的「数据筛选」板块（2026-10-16 用户要求）。
+             筛选框按**导入表的表头**自动生成：换一张表头不同的源表并「按源表重建」后，这里会自动增减。 -->
+        <div class="dash-top">
+          <div class="grid grid-2" id="dash-kpis"></div>
+          <div class="card" id="dash-filter-card">
+            <h3>数据筛选<span class="hint" id="dash-filter-src"></span>
+              <button class="btn small primary" id="dash-export" type="button"
+                style="float:right;margin-top:-4px"
+                title="把当前筛选结果导出为 Excel（含看板图）">报表导出</button>
+            </h3>
+            <div class="row" style="margin-bottom:8px">
+              <div class="tool" id="dash-scope">
+                <button class="tool-btn" id="dash-scope-btn" type="button" data-label="统计口径">统计口径<span class="caret">▾</span></button>
+                <div class="tool-menu" id="dash-scope-menu" data-title="统计口径"></div>
+              </div>
+            </div>
+            <div class="dash-filters" id="dash-filters"></div>
+            <div class="row" style="margin-top:8px">
+              <button class="btn small" id="dash-filter-clear" type="button" disabled>清除全部筛选</button>
+              <span class="muted" id="dash-filter-tip"></span>
+            </div>
+          </div>
+        </div>
+        <div class="grid grid-2">
+          <div class="card"><h3>履约状态分布<span class="hint">合同数 × 未收金额（与台账「逾期状态」同源）</span></h3><div id="ch-funnel" class="chart"></div>
+            <div class="muted dash-note" id="funnel-note"></div></div>
+          <div class="card"><h3>诉讼时效已过</h3><div id="ch-statute" class="chart"></div></div>
+        </div>
+        <div class="grid grid-2">
+          <div class="card"><h3>账龄分布<span class="hint">逾期未付金额（万元）· 起算＝竣工验收报告时间，没填＝天数不详</span></h3><div id="ch-aging" class="chart"></div>
+            <div class="muted dash-note" id="aging-note"></div></div>
+          <div class="card"><h3>回款与利息<span class="hint">已回款 / 未回款 / 利息累计</span></h3><div id="ch-recovery" class="chart"></div>
+            <div class="muted dash-note" id="recovery-note"></div></div>
+        </div>
+        <!-- 2026-11-28 用户口径：「今日待办」搬进 AI 悬浮助手的「待办」页签（右下角），
+             驾驶舱这里整块删除 —— 同一份清单不在两处各说一遍。 -->
+      </section>
+
+      <!-- ================= 台账与数据 ================= -->
+      <section class="view" id="view-ledger">
+        <!-- 润达池：**只有经营部/超级管理员可见**（2026-10-23 用户口径）；
+             其他身份登录后由 app.js 整块移除，池下拉里也删掉「润达池」选项 -->
+        <div class="card" id="card-ledger-pool">
+          <!-- 池头（2026-11-18）：份数 + 「⋯」菜单。说明移到 title，避免标题行比表格还长 -->
+          <h3 class="pool-head"><span class="pool-name" data-pool-title="0"
+              title="列＝你导入那张表的表头（导入多少列就显示多少列）；点表头 ▾ 逐列筛选；金额/日期与文书对账以此为准"></span>
+            <span class="pool-cnt" data-pool-cnt="0"></span>
+            <span class="pool-tools" data-pool-mgr>
+              <button class="pool-more" id="pool-add-btn" data-pool-more="0" type="button" title="池设置">⋯</button>
+              <div class="pmenu" data-pmenu="0">
+                <button data-pm-rename="0" type="button">改 名</button>
+                <button data-pm-create="1" type="button">新建池</button>
+                <button class="danger" data-pm-del="0" type="button">删除池</button>
+              </div>
+            </span></h3>
+          <div class="row">
+            <input id="lg-q" placeholder="搜索：编号 / 项目名称 / 业主" autocomplete="off"
+                   style="width:260px;padding:6px 8px;border:1px solid #d0d0d0;border-radius:8px">
+            <button class="btn" id="lgc-clear" type="button" disabled>清除全部筛选</button>
+            <span class="muted" id="lgc-tip"></span>
+            <button class="btn" data-col-pref="ledger" type="button" title="选择要显示的列">列设置</button>
+            <button class="btn" id="lg-open-imp" type="button" title="导入 Excel / CSV">导入数据</button>
+            <button class="btn" id="lg-open-ct" type="button" title="手工登记一份合同">新增登记</button>
+            <button class="btn" id="lg-open-ed" type="button" title="修改台账里已有合同的栏目">台账修改</button>
+          </div>
+          <div class="row cq-chips" id="lgc-chips" hidden></div>
+          <div class="scroll" style="max-height:420px"><table id="lg-contracts" data-tf="lg"></table></div>
+        </div>
+        <div class="card">
+          <h3 class="pool-head"><span class="pool-name" data-pool-title="1"
+              title="与第一个池对等的第二份台账 · 同栏同筛选 · 点表头 ▾ 逐列筛选"></span>
+            <span class="pool-cnt" data-pool-cnt="1"></span>
+            <span class="pool-tools" data-pool-mgr>
+              <button class="pool-more" data-pool-more="1" type="button" title="池设置">⋯</button>
+              <div class="pmenu" data-pmenu="1">
+                <button data-pm-rename="1" type="button">改 名</button>
+                <button data-pm-create="1" type="button">新建池</button>
+                <button class="danger" data-pm-del="1" type="button">删除池</button>
+              </div>
+            </span></h3>
+          <div class="row">
+            <button class="btn" id="rmc-clear" type="button" disabled>清除全部筛选</button>
+            <span class="muted" id="rmc-tip"></span>
+            <button class="btn" data-col-pref="main" type="button" title="选择要显示的列">列设置</button>
+          </div>
+          <div class="row cq-chips" id="rmc-chips" hidden></div>
+          <div class="scroll" style="max-height:420px"><table id="rm-contracts" data-tf="rm"></table></div>
+        </div>
+        <div id="extra-pools"></div>
+        <div class="card" id="imp-card">
+          <h3>导入数据<span class="hint">Excel / CSV / TSV 批量导入 · 中文表头自动识别 · 按行追加，不覆盖已有数据</span></h3>
+          <div class="row" style="align-items:flex-end;margin-bottom:10px">
+            <div class="field" style="min-width:200px;margin:0"><label class="f">选择池</label>
+              <select id="imp-pool">
+                <option value="ledger"></option>
+                <option value="main"></option>
+              </select></div>
+            <span class="muted">导入的数据写入所选池；编号优先沿用源表自带编号，没有编号时按池内已有顺序自动顺延</span>
+          </div>
+          <div class="grid">
+            <div class="field">
+              <div class="drop" id="imp-drop">
+                <div class="drop-title">选择文件夹，或者拖动文件到此处</div>
+                <div class="drop-sub">支持 .xlsx / .xlsm / .csv / .txt / .tsv；拖入整个文件夹会按扩展名筛选，逐个导入并汇总结果</div>
+                <div class="row" style="justify-content:center;margin:10px 0 2px">
+                  <button class="btn small" id="imp-pick-files" type="button">选择文件（可多选）</button>
+                  <button class="btn small" id="imp-pick-dir" type="button">选择文件夹</button>
+                </div>
+              </div>
+              <input type="file" id="imp-file" accept=".xlsx,.xlsm,.xls,.csv,.txt,.tsv" multiple hidden>
+              <input type="file" id="imp-dir" webkitdirectory directory multiple hidden>
+              <div id="imp-queue"></div></div>
+          </div>
+          <div class="field"><label class="f">或直接粘贴 CSV/TSV 文本（含表头行）</label>
+            <textarea id="imp-text" rows="4" style="width:100%;font-family:Consolas,monospace;font-size:12px"
+              placeholder="合同编号,项目名称,甲方全称,合同金额,签订日期,验收合格日&#10;HT-2026-001,××监理合同,××城投公司,860000,2025-06-01,2025-08-01"></textarea></div>
+          <div class="row">
+            <button class="btn primary" id="imp-submit">一键导入</button>
+            <button class="btn" id="imp-template">填入示例模板</button>
+            <button class="btn" id="imp-clear" style="display:none">清除已选文件</button>
+            <span class="muted" id="imp-tip">支持 .xlsx/.xlsm/.csv/.txt/.tsv（.xls 请另存为 .xlsx）；表头支持中英文别名；<b>每行都按导入顺序新增一条，同一份文件导两次就会得到两份</b>，需要修正请先删掉旧行</span>
+          </div>
+          <div id="imp-result" style="margin-top:10px"></div>
+        </div>
+        <div class="grid grid-2">
+          <div class="card" id="ct-card">
+            <div class="row" style="justify-content:space-between;align-items:flex-start">
+              <h3 style="margin:0">新增合同登记<span class="hint">栏目＝导入表全量表头（导入多少表头就露多少栏）· 能写进台账的栏可填，其余只读</span></h3>
+              <div class="field" style="min-width:180px;margin:0"><label class="f">选择池</label>
+                <select id="ct-pool">
+                  <option value="ledger"></option>
+                  <option value="main"></option>
+                </select></div>
+            </div>
+            <!-- 栏目＝导入表全量表头（2026-10-17 用户口径：两卡都按导入表表头露栏）。
+                 由 app.js `ctRenderFields()` 按 GET /api/import_fields 动态重建；
+                 能映射到台账的栏为可填输入框，其余栏渲染成只读展示。 -->
+            <div class="grid grid-2" id="ct-fields"></div>
+            <div class="row"><button class="btn primary" id="ct-submit">登记合同</button>
+              <span class="muted" id="ct-tip">登记后立刻写入所选池（不建实体档案目录）；编号按已有顺序自动顺延</span></div>
+          </div>
+          <div class="card" id="ed-card">
+            <div class="row" style="justify-content:space-between;align-items:flex-start">
+              <h3 style="margin:0">台账修改<span class="hint">栏目＝导入表全量表头（导入多少表头就露多少栏）· 能写回台账的栏从候选里搜着选，其余栏只读</span></h3>
+              <div class="field" style="min-width:180px;margin:0"><label class="f">选择池</label>
+                <select id="ed-pool">
+                  <option value="ledger"></option>
+                  <option value="main"></option>
+                </select></div>
+            </div>
+            <div class="grid grid-2" id="ed-fields"></div>
+            <div class="row">
+              <button class="btn primary" id="ed-save">保存修改</button>
+              <button class="btn" id="ed-reset" type="button">放弃改动</button>
+              <span class="muted" id="ed-tip"></span>
+            </div>
+            <div class="muted" id="ed-extras" style="margin-top:8px;line-height:1.8"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 文书工作台 ================= -->
+      <section class="view" id="view-drafts">
+        <div class="card">
+          <h3>文书起草<span class="hint">台账取数 → 模板确定性填充 → 生成即落盘草稿库（2026-10-16 起不再做门禁校验）</span></h3>
+          <div class="row app-row">
+            <div class="field"><label class="f">合同</label>
+              <!-- 2026-11-24 用户口径：每行最右边要带「欠款 + 逾期状态标签」，
+                   用的是台账那套五态标签。原生 <select> 的 option 放不了 HTML、
+                   也右对齐不了，所以换成自定义菜单；选中值仍存在隐藏的 #dr-contract
+                   里，app.js 其余读 .value 的地方一行没改。 -->
+              <div class="combo cp-combo">
+                <input id="dr-contract-view" class="w-contract" autocomplete="off"
+                       placeholder="不携带（可输入编号/项目名筛选）" aria-label="选择合同"
+                       role="combobox" aria-expanded="false" aria-controls="dr-contract-menu">
+                <button type="button" class="combo-btn" id="dr-contract-caret"
+                        aria-label="选择合同" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="caret">▾</span>
+                </button>
+                <div class="combo-menu cp-menu" id="dr-contract-menu" role="listbox" hidden></div>
+              </div>
+              <input type="hidden" id="dr-contract" value=""></div>
+            <div class="field"><label class="f">文书模板</label>
+              <select id="dr-template" class="w-tpl">
+                <option>A_催款函</option><option>B_律师函要点</option>
+                <option>C_投诉登记清单</option><option>D_谈判记录</option>
+                <option>E_分期承诺书</option>
+              </select></div>
+            <!-- 「生成草稿」紧跟「合同 + 文书模板」：它的作用对象就是前面这两个框 -->
+            <div class="field"><button class="btn primary" id="dr-gen">生成草稿</button></div>
+            <!-- 「应用」作用于后面三个框：选择公司 / 联系人 / 联系电话 -->
+            <div class="wrap-unit">
+              <div class="field"><label class="f">我方公司</label>
+                <div class="combo w-cn20" id="dr-company-combo">
+                  <input id="dr-company" autocomplete="off" aria-label="我方公司全称"
+                         placeholder="">
+                  <button type="button" class="combo-btn" id="dr-company-caret"
+                          aria-label="选择已存的公司" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="caret">▾</span>
+                  </button>
+                  <div class="combo-menu" id="dr-company-menu" hidden></div>
+                </div>
+              </div>
+              <div class="field"><label class="f">联系人</label>
+                <input id="dr-contact" class="w-cn7"></div>
+              <div class="field"><label class="f">联系电话</label>
+                <input id="dr-phone" class="w-num16"></div>
+              <div class="field"><button class="btn primary" id="dr-app-save">应用</button></div>
+            </div>
+          </div>
+          <div id="dr-out" style="margin-top:14px"></div>
+        </div>
+        <div class="card">
+          <h3>草稿库<span class="hint">生成的草稿自动落盘；人工编辑保存的内容一并入库</span></h3>
+          <div class="scroll"><table id="dr-list"></table></div>
+        </div>
+      </section>
+
+      <!-- ================= 系统与设置（2026-11-28 页面化：3 组 / 7 页 / 13 单元） ================= -->
+      <section class="view" id="view-settings">
+        <div class="settings-shell">
+
+          <section class="settings-panel active" id="set-perm" data-settings-panel="perm">
+            <div class="settings-kpis">
+              <div class="settings-kpi"><span>账号</span><b id="perm-kpi-users">—</b><em>个</em></div>
+              <div class="settings-kpi"><span>企业</span><b id="perm-kpi-companies">—</b><em>家</em></div>
+              <div class="settings-kpi"><span>片区</span><b id="perm-kpi-zones">—</b><em>个</em></div>
+            </div>
+            <div class="settings-body">
+              <div class="card unit-card" id="perm-create">
+                <h3>新建账号</h3>
+                <!-- 2026-11-28：企业维护不再单独成卡（用户「把已有的模块拆成多个了」）——
+                     超管才有的一行，挂在建号表单上方；企管看不到这一行。 -->
+                <div class="row super-only" id="usr-company-box" style="display:none;margin-bottom:14px">
+                  <span class="muted">企业：</span>
+                  <span id="usr-company-list"></span>
+                  <button class="btn" id="usr-company-add" type="button" style="display:none">+ 企业</button>
+                </div>
+                <div class="grid grid-2">
+                  <div class="field"><label class="f">姓名</label>
+                    <input id="usr-name" placeholder="必填" autocomplete="off"></div>
+                  <div class="field"><label class="f">身份</label>
+                    <select id="usr-role">
+                      <option value="super">超级管理员</option>
+                      <option value="ent_admin">企业管理员</option>
+                      <option value="hq">经营部</option>
+                      <option value="leader">领导</option>
+                      <option value="zone">片区经理</option>
+                      <option value="clerk">项目负责人</option>
+                    </select></div>
+                  <div class="field" id="usr-company-field" style="display:none"><label class="f">所属企业</label>
+                    <select id="usr-company" style="display:none" title="所属企业（超管跨企业，不归属任何一家）"></select></div>
+                  <div class="field"><label class="f">登录账号</label>
+                    <input id="usr-account" placeholder="登录账号" autocomplete="off"></div>
+                  <div class="field"><label class="f">初始密码</label>
+                    <input id="usr-password" type="password" placeholder="至少 6 位" autocomplete="new-password"></div>
+                  <div class="field field-wide" id="usr-zones-field">
+                    <div class="row" id="usr-zones" style="margin-bottom:6px"></div>
+                  </div>
+                </div>
+                <div class="settings-actions">
+                  <button class="btn primary" id="usr-add" type="button">创建账号</button>
+                  <span class="muted" id="usr-tip"></span>
+                </div>
+              </div>
+
+              <div class="card unit-card" id="perm-list">
+                <h3>账号与权限</h3>
+                <div class="scroll" style="max-height:46vh;min-height:180px">
+                  <table id="usr-table"></table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-panel super-only" id="set-model" data-settings-panel="model">
+            <!-- 2026-11-28 重设计：一条通道 = 通道头 + 配置卡 + 操作行；不再用「左表单/右状态」
+                 那种把表单挤在 60% 宽度、右边放一列空摘要的版式。通道头承担状态。 -->
+            <div class="channel">
+              <header class="channel-head">
+                <span class="channel-bar channel-bar--main" id="m-ds-dot" aria-hidden="true"></span>
+                <h3 class="channel-name">DeepSeek 云端</h3>
+                <span class="channel-chip channel-chip--main">主通道</span>
+                <span class="channel-meta" id="ds-meta">—</span>
+              </header>
+              <div class="card unit-card" id="model-cred">
+                <h3>连接</h3>
+                <div class="grid grid-2">
+                  <div class="field field-wide"><label class="f">API Key</label>
+                    <input id="cfg-ds-key" type="password" placeholder="sk-…"></div>
+                  <div class="field"><label class="f">账户 ID</label>
+                    <input id="cfg-ds-id" placeholder="可留空（官方直连）"></div>
+                  <div class="field"><label class="f">Base URL</label>
+                    <input id="cfg-ds-base" list="base-presets" placeholder="https://tokenhub.tencentmaas.com/v1/chat/completions">
+                    <datalist id="base-presets">
+                      <option value="https://tokenhub.tencentmaas.com/plan/v3"></option>
+                      <option value="https://tokenhub-intl.tencentmaas.com/plan/v3"></option>
+                      <option value="https://tokenhub.tencentmaas.com/v1"></option>
+                      <option value="https://tokenhub-intl.tencentmaas.com/v1"></option>
+                      <option value="https://api.deepseek.com"></option>
+                    </datalist></div>
+                </div>
+              </div>
+              <div class="card unit-card" id="model-params">
+                <h3>生成与检索</h3>
+                <div class="grid grid-4">
+                  <div class="field"><label class="f">模型</label>
+                    <input id="cfg-ds-model" list="model-presets" placeholder="deepseek-v4.1-flash">
+                    <datalist id="model-presets">
+                      <option value="deepseek/deepseek-flash"></option>
+                      <option value="deepseek/deepseek-v4-pro"></option>
+                      <option value="deepseek-v4-pro-202606"></option>
+                      <option value="deepseek/deepseek-v4-flash-vision-exp"></option>
+                      <option value="deepseek-v4.1-flash"></option>
+                      <option value="deepseek-chat"></option>
+                      <option value="deepseek-reasoner"></option>
+                    </datalist></div>
+                  <div class="field"><label class="f">最大输出（tokens）</label>
+                    <input id="cfg-ds-maxtok" type="number" min="512" max="32768" step="512" placeholder="8192"></div>
+                  <div class="field"><label class="f">温度</label>
+                    <input id="cfg-ds-temp" type="number" min="0" max="2" step="0.1" placeholder="0.3"></div>
+                  <div class="field"><label class="f">思考模式</label>
+                    <select id="cfg-ds-think">
+                      <option value="0">关闭（快，答案完整）</option>
+                      <option value="1">开启（深度推演，慢）</option>
+                    </select></div>
+                  <div class="field"><label class="f">请求超时（秒）</label>
+                    <input id="cfg-ai-timeout" type="number" min="30" max="600" step="10" placeholder="180"></div>
+                  <div class="field"><label class="f">每次问答检索片段</label>
+                    <input id="cfg-ai-topk" type="number" min="1" max="10" placeholder="3"></div>
+                  <div class="field"><label class="f">带上历史消息（条）</label>
+                    <input id="cfg-ai-history" type="number" min="4" max="40" step="2" placeholder="16"></div>
+                </div>
+              </div>
+              <div class="channel-actions">
+                <details class="settings-help"><summary>通道地址与错误码</summary>
+                  <div class="muted">
+                    地址 / 模型 / Key 必须三者配套：<b>TokenPlan</b> 用 <code>/plan/v3</code> +
+                    <code>deepseek/deepseek-flash</code>；<b>按量计费</b> 用 <code>/v1</code> +
+                    <code>deepseek-v4.1-flash</code>；<b>官方</b> 用 <code>api.deepseek.com</code> +
+                    <code>deepseek-chat</code>。填了 <code>/chat/completions</code> 会自动纠正成上级 Base。
+                    <b>401002</b> = Key 不存在 / 站点不匹配；<b>403002</b> = 模型不在当前套餐内。
+                  </div>
+                </details>
+                <button class="btn" id="ds-test" type="button">测试连接</button>
+                <button class="btn primary" id="cfg-save-model" type="button">保存</button>
+              </div>
+            </div>
+
+            <div class="channel">
+              <header class="channel-head">
+                <span class="channel-bar" id="m-wb-dot" aria-hidden="true"></span>
+                <h3 class="channel-name">WorkBuddy 连接器</h3>
+                <span class="channel-chip">备用</span>
+                <span class="channel-meta" id="wb-meta">—</span>
+              </header>
+              <div class="card unit-card" id="wb-conn">
+                <h3>连接参数</h3>
+                <div class="grid grid-2">
+                  <div class="field field-wide"><label class="f">连接器端点 URL</label>
+                    <input id="cfg-wb-endpoint" placeholder="如 https://workbuddy.宿主域名/v1"></div>
+                  <div class="field field-wide"><label class="f">访问凭证（API Key）</label>
+                    <input id="cfg-wb-key" type="password" placeholder="宿主平台签发的 Token"></div>
+                  <div class="field"><label class="f">平台模型名</label>
+                    <input id="cfg-wb-model" placeholder="留空用平台默认"></div>
+                  <div class="field"><label class="f">鉴权方式</label>
+                    <select id="cfg-wb-auth">
+                      <option value="bearer">Authorization: Bearer（标准）</option>
+                      <option value="api_key_header">X-Api-Key 自定义头</option>
+                    </select></div>
+                  <div class="field"><label class="f">请求超时（秒）</label>
+                    <input id="cfg-wb-timeout" type="number" min="30" max="600" step="10" placeholder="180"></div>
+                </div>
+              </div>
+              <div class="card unit-card" id="wb-enable">
+                <h3>启用与测试</h3>
+                <div class="grid grid-2">
+                  <div class="field"><label class="f">连接器状态</label>
+                    <select id="cfg-wb-enabled">
+                      <option value="0">停用（走 DeepSeek）</option>
+                      <option value="1">启用</option>
+                    </select></div>
+                  <div class="field"><label class="f">连接测试</label>
+                    <div class="row"><button class="btn" id="wb-test" type="button">测试连接</button></div></div>
+                </div>
+              </div>
+              <div class="channel-actions">
+                <details class="settings-help"><summary>降级规则</summary>
+                  <div class="muted">停用时全部对话走 DeepSeek；启用后优先 WorkBuddy，失败自动回落云端模型。
+                    凭证只在保存时写入，读取一律回显掩码。</div>
+                </details>
+                <button class="btn primary" id="cfg-save-wb" type="button">保存</button>
+              </div>
+            </div>
+          </section>
+
+
+          <section class="settings-panel super-only" id="set-ima" data-settings-panel="ima">
+            <!-- 2026-11-28 重排：原来左边一个两行的凭证卡、右边一张被拉到一屏高的状态卡，
+                 中间空 400px。现在按「配置 / 状态 / 内容 / 试用」四块排，每块都有真数据。 -->
+            <div class="settings-body">
+
+              <div class="ima-pair">
+                <div class="card unit-card" id="ima-cred">
+                  <h3>凭证</h3>
+                  <div class="grid grid-2">
+                    <div class="field"><label class="f">ima Client ID</label>
+                      <input id="cfg-ima-cid" placeholder="腾讯 ima 签发的 UUID"></div>
+                    <div class="field"><label class="f">ima API Key</label>
+                      <input id="cfg-ima-key" type="password" placeholder="腾讯 ima 签发的密钥"></div>
+                  </div>
+                  <div class="rail-actions">
+                    <button class="btn primary" id="cfg-save-ima">保存本页</button>
+                  </div>
+                </div>
+
+                <div class="card unit-card" id="ima-status">
+                  <h3>通道状态</h3>
+                  <div class="status-list">
+                    <div><span>本地检索</span><b>TF-IDF · 始终可用</b></div>
+                    <div><span>云端凭证</span><b id="ima-rail-state">未配置</b></div>
+                    <div><span>索引构建</span><b id="ima-built">—</b></div>
+                    <div><span>索引文件</span><b id="ima-file">—</b></div>
+                  </div>
+                  <details class="settings-help">
+                    <summary>说明：本地检索 / 云端检索 / 凭证申请</summary>
+                    <div class="muted">
+                      这两项是<b>腾讯 ima 知识库</b>的开放接口凭证，用于给「知识库原文查询」增加一路
+                      <b>云端语义检索</b>。填写后检索词按<b>原文</b>发往 ima.qq.com（脱敏已删除）。
+                      凭证需自行向 ima 平台申请，本系统无法代为开通。
+                    </div>
+                  </details>
+                </div>
+              </div>
+
+              <div class="ima-pair">
+                <div class="card unit-card" id="ima-overview">
+                  <h3>索引概览</h3>
+                  <div class="status-list">
+                    <div><span>语料块</span><b id="ima-chunks">—</b></div>
+                    <div><span>词表</span><b id="ima-vocab">—</b></div>
+                    <div><span>共享块（不区分企业）</span><b id="ima-shared">—</b></div>
+                    <div><span>语料里的企业标签</span><b id="ima-tags">—</b></div>
+                  </div>
+                </div>
+
+                <div class="card unit-card" id="ima-corpus">
+                  <h3>语料清单</h3>
+                  <div class="corpus-list" id="kb-corpus-list"></div>
+                </div>
+              </div>
+
+              <div class="card unit-card" id="ima-try">
+                <h3>检索试跑</h3>
+                <div class="ima-try-bar">
+                  <input id="kb-try-q" placeholder="输入一句话，看本地检索能命中哪些片段" autocomplete="off">
+                  <button class="btn primary" id="kb-try-btn" type="button">检索</button>
+                  <span class="muted" id="kb-try-tip"></span>
+                </div>
+                <div id="kb-try-out" class="kb-try-out"></div>
+              </div>
+
+            </div>
+          </section>
+
+          <section class="settings-panel" id="set-vector" data-settings-panel="vector">
+            <!-- 2026-11-28：向量通道专做「本地索引技术运维」——概览 / 文件与构建 / 检索自检。
+                 语料清单与检索试跑在「知识库」页，这里不再重复。 -->
+            <div class="settings-kpis">
+              <div class="settings-kpi"><span>本地语料</span><b id="kb-kpi-chunks">—</b><em>块</em></div>
+              <div class="settings-kpi"><span>词表</span><b id="kb-kpi-vocab">—</b><em>词</em></div>
+              <div class="settings-kpi"><span>ima 云端</span><b id="kb-kpi-ima">—</b></div>
+            </div>
+
+            <div class="settings-body">
+              <div class="pair-2">
+                <div class="card unit-card" id="vector-status">
+                  <h3>索引概览</h3>
+                  <div class="status-list">
+                    <div><span>语料块</span><b id="kb-chunks">—</b></div>
+                    <div><span>词表</span><b id="kb-vocab">—</b></div>
+                    <div><span>平均块长</span><b id="kb-avg">—</b></div>
+                    <div><span>词表 / 块</span><b id="kb-ratio">—</b></div>
+                    <div><span>索引结构版本</span><b id="kb-schema">—</b></div>
+                  </div>
+                </div>
+
+                <div class="card unit-card" id="vector-index">
+                  <h3>文件与构建</h3>
+                  <div class="status-list">
+                    <div><span>索引文件</span><b class="mono">runtime/vector_index.json</b></div>
+                    <div><span>文件大小</span><b id="kb-bytes">—</b></div>
+                    <div><span>最后写入</span><b id="kb-mtime">—</b></div>
+                    <div><span>索引构建时间</span><b id="kb-built">—</b></div>
+                    <div><span>上次手动重建</span><b id="kb-last-rebuild">—</b></div>
+                  </div>
+                  <div class="rail-actions">
+                    <button class="btn primary super-only" id="kb-rebuild">重建本地索引</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card unit-card" id="vector-selfcheck">
+                <h3>检索自检</h3>
+                <div class="ima-try-bar">
+                  <span class="muted">用几个固定问题跑一遍本地检索，确认改完语料 / 重建后没退化</span>
+                  <button class="btn primary" id="kb-check-btn" type="button">开始自检</button>
+                  <span class="muted" id="kb-check-tip"></span>
+                </div>
+                <div id="kb-check-out" class="kb-check"></div>
+                <details class="settings-help"><summary>说明</summary>
+                  <div class="muted">· 本地语料：SOP 催收作业技能 / 文书模板 A-E / 架构设计文档 / 使用说明；检索词与片段不外发。<br>
+                  · ima 云端通道：检索词按<b>原文</b>发往 ima.qq.com；返回片段一律标记【待分析数据】。</div>
+                </details>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-panel" id="set-audit" data-settings-panel="audit">
+            <div class="settings-body">
+              <div class="card unit-card" id="audit-card">
+                <div class="audit-toolbar">
+                  <span id="audit-company-wrap" class="audit-tool" style="display:none">
+                    <label class="f">企业</label>
+                    <select id="audit-company" style="width:168px"></select>
+                  </span>
+                  <input id="audit-q" placeholder="搜动作 / 对象 / 人名" class="audit-tool audit-q"
+                         autocomplete="off">
+                  <label class="muted audit-tool audit-mine" id="audit-mine-wrap"
+                         title="只看当前登录账号做过的操作">
+                    <input id="audit-mine" type="checkbox"> 只看我自己
+                  </label>
+                  <button class="btn primary audit-tool" id="audit-search" type="button">查询</button>
+                  <button class="btn audit-tool" id="audit-refresh" type="button">刷新</button>
+                  <button class="btn audit-tool" id="audit-export" type="button">导出</button>
+                  <span class="muted audit-tip" id="audit-tip"></span>
+                </div>
+                <div class="scroll">
+                  <table id="audit-table"></table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-panel super-only" id="set-provider" data-settings-panel="provider">
+            <div class="settings-body settings-main-rail">
+              <div class="settings-main">
+                <div class="card unit-card" id="provider-probe">
+                  <div class="unit-head">
+                    <h3>通道状态</h3>
+                    <div class="unit-actions">
+                      <span class="settings-stamp" id="pv-tip"></span>
+                      <button class="btn primary" id="pv-refresh">刷新探测</button>
+                    </div>
+                  </div>
+                  <div class="table-wrap"><table id="pv-table"></table></div>
+                  <div class="table-foot"><span id="pv-count">—</span><span>自动探测</span></div>
+                </div>
+                <div class="card unit-card" id="provider-recent">
+                  <div class="unit-head">
+                    <h3>最近调用</h3>
+                  </div>
+                  <div id="pv-recent"></div>
+                </div>
+              </div>
+              <aside class="settings-rail">
+                <div class="card unit-card">
+                  <div class="unit-head"><h3>本页摘要</h3></div>
+                  <div class="status-list">
+                    <div><span>通道总数</span><b id="pv-n-total">—</b></div>
+                    <div><span>正常</span><b id="pv-n-ok">—</b></div>
+                    <div><span>未启用</span><b id="pv-n-idle">—</b></div>
+                    <div><span>异常</span><b id="pv-n-bad">—</b></div>
+                  </div>
+                  <div class="status-list" style="margin-top:16px">
+                    <div><span>累计调用</span><b id="pv-n-calls">—</b></div>
+                    <div><span>今日调用</span><b id="pv-n-today">—</b></div>
+                    <div><span>Token 输入 / 输出</span><b id="pv-n-tokens">—</b></div>
+                  </div>
+                  <details class="settings-help"><summary>说明</summary>
+                    <div class="muted">打开本页和点「刷新探测」都会实时发一次请求。延迟为空表示该通道没有接入主链路，或未填端点地址。</div>
+                  </details>
+                </div>
+              </aside>
+            </div>
+          </section>
+
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+<!-- 催收队列的列筛选面板：fixed 浮层，锚在表头 ▾ 按钮上（内容由 app.js 注入） -->
+<div class="cq-pop" id="cq-pop" hidden role="dialog" aria-label="列筛选"></div>
+<!-- 单元格「看全文」浮层（2026-10-27 用户口径：每个区块悬停高亮、点击弹出二级菜单看完整信息） -->
+<div class="cq-pop cell-pop" id="cell-pop" hidden role="dialog" aria-label="单元格详情"></div>
+<!-- 动作日志「备注」二级菜单：fixed 浮层，锚在行内「备注」按钮上（内容由 app.js 注入） -->
+<div class="cq-pop al-note-pop" id="al-note-pop" hidden role="dialog" aria-label="备注"></div>
+<!-- 润达池单元格「备注」二级菜单：fixed 浮层，锚在行内按钮上，看长文本全文（内容由 app.js 注入） -->
+<!-- 润达池 / 晨越池「节点」列二级菜单：列出该合同的应收节点，逐节点「新增收款」（内容由 app.js 注入） -->
+<!-- 节点抽屉（2026-11-18 P2）：遮罩 + 右侧抽屉；原来贴在按钮下面的浮层已废弃 -->
+<div class="node-scrim" id="node-scrim" hidden></div>
+<div class="cq-pop node-pop" id="node-pop" hidden role="dialog" aria-label="应收节点"></div>
+<div class="help-mask" id="kb-detail-mask">
+  <div class="help-modal kb-detail-modal">
+    <div class="help-head">
+      <div>
+        <h3 id="kb-detail-title">片段原文</h3>
+        <div class="muted" id="kb-detail-meta"></div>
+      </div>
+      <button class="help-close" id="kb-detail-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="help-body" id="kb-detail-body"></div>
+  </div>
+</div>
+<div class="help-mask" id="help-mask">
+  <div class="help-modal">
+    <div class="help-head">
+      <h3>使用须知</h3>
+      <button class="help-close" id="help-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="help-body">
+      <div class="muted" style="margin-bottom:6px">全草稿模式 · 使用边界（详情见输入框右侧「使用须知」）</div>
+      <ol>
+        <li>全草稿模式：对外动作（发函/投诉/诉讼）由人工执行后回填台账；</li>
+        <li>文书生成即入草稿库，<b>不再做金额对账与红线校验</b>，请人工核对后再用；</li>
+        <li>「上下文」注入的台账切片、手打内容、检索词均按<b>原文</b>发往所选模型通道（不做脱敏）；</li>
+        <li>守护功能（巡检 / 时效 / 利息 / 驾驶舱 / 文书填充）全部本地确定性代码，模型离线照常可用；</li>
+        <li>询问"巡检结果 / 哪些合同逾期 / 托词怎么回"即可开始。</li>
+      </ol>
+    </div>
+  </div>
+</div>
+<!-- 导入 / 登记 弹窗（2026-11-19）：把原来常驻在页面底部的两张卡收进弹窗，按需打开 -->
+<div class="mask" id="lg-modal-mask" hidden></div>
+<div class="modal lg-modal" id="lg-modal" hidden role="dialog" aria-modal="true">
+  <div class="lg-modal-hd">
+    <span id="lg-modal-title">导入数据</span>
+    <button class="btn" type="button" id="lg-modal-x" aria-label="关闭">×</button>
+  </div>
+  <div class="lg-modal-body" id="lg-modal-body"></div>
+</div>
+
+<!-- 列设置面板（2026-11-19）：只控制源表列，节点/逾期两列固定保留 -->
+<div class="col-pref" id="colPref" hidden>
+  <div class="cp-hd"><span>显示哪些列</span><span class="cp-x" id="colPrefX">×</span></div>
+  <div class="cp-body" id="colPrefList"></div>
+  <div class="cp-ft">
+    <button class="btn" type="button" id="colPrefAll">全选</button>
+    <button class="btn" type="button" id="colPrefDefault">恢复默认</button>
+  </div>
+</div>
+
+<!-- 导入预演确认（2026-11-20）：先只读预演，弹“你的列名 → 认成什么 → 可改”，
+     人工确认后才写库；确认过的映射按企业记住，下次同名表头自动套用。 -->
+<div class="imm-mask" id="immMask" hidden>
+  <div class="imm" role="dialog" aria-modal="true" aria-labelledby="immTitle">
+    <div class="imm-hd">
+      <span class="imm-title" id="immTitle">导入前核对字段</span>
+      <span class="imm-sub" id="immSub"></span>
+      <button class="dlg-x" id="immX" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="imm-bd" id="immBody"></div>
+    <div class="imm-ft">
+      <label class="imm-chk" title="勾上后，这次确认过的「列名 → 字段」按企业和池记下来，下次遇到同名列自动识别"><input type="checkbox" id="immRemember" checked>
+        <span>记住这次的选择</span></label>
+      <span class="imm-push"></span>
+      <button class="btn" id="immCancel" type="button">取消</button>
+      <button class="btn primary" id="immGo" type="button">确认导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- 通用弹窗（2026-11-18）：替代 prompt / alert，池改名/新建/删除先用 -->
+<div class="dlg-mask" id="dlgMask" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <div class="dlg-hd">
+      <span class="t" id="dlgTitle">标题</span>
+      <button class="dlg-x" id="dlgX" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="dlg-bd">
+      <div class="dlg-msg" id="dlgMsg"></div>
+      <label class="dlg-field" id="dlgField" hidden>
+        <span id="dlgLabel">名称</span>
+        <input id="dlgInput" autocomplete="off">
+      </label>
+      <div class="dlg-warn" id="dlgWarn" hidden></div>
+      <div class="dlg-err" id="dlgErr" hidden></div>
+    </div>
+    <div class="dlg-ft">
+      <button class="btn" id="dlgCancel" type="button">取消</button>
+      <button class="btn primary" id="dlgOk" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= AI 悬浮助手（2026-11-28）=================
+     全局可拖动悬浮窗：右下角球 → 展开窗口。窗口里**只有对话**（用户口径：
+     「AI 助手就是对话，怎么会有待办」）；今日待办在智能工作台页下半屏，与本窗口无关。
+     球上不带任何数字角标（用户 2026-11-28：「那怎么这个95的标签还在」）—— 助手就是对话，不做提醒。 -->
+<div class="ai-fab" id="ai-fab" role="button" tabindex="0" aria-label="打开 AI 助手">
+  <span class="ai-fab-i">AI</span>
+</div>
+
+<div class="ai-win" id="ai-win" hidden>
+  <header class="ai-head" id="ai-drag">
+    <span class="ai-dot" id="ai-dot"></span>
+    <b class="ai-title">AI 助手</b>
+    <button type="button" class="ai-x" id="ai-min" aria-label="收起">×</button>
+  </header>
+  <div class="ai-body">
+<div class="ai-pane ai-pane-chat on" data-ai-pane="chat">
+          <div class="chat-main">
+            <div class="chat-log" id="chat-log"></div>
+            <!-- 「知识库原文查询」卡片已按用户口径删除（2026-10-19 第三十三轮）：
+                 检索入口收敛到底部「类型」按钮 → 选「知识库查询」后直接用主输入框检索，
+                 结果直接落在本对话区（聊天气泡），不再单列一张卡。 -->
+            <div class="composer">
+              <div class="examples" id="examples"></div>
+              <div class="composer-box" id="composer-box">
+                <textarea id="chat-input" placeholder="输入催收/合同问题，Enter 发送，Shift+Enter 换行"></textarea>
+                <div class="composer-bar">
+                  <div class="composer-tools">
+                    <!-- 2026-11-13 用户口径：删掉「上下文」下拉 —— AI 现在直接从数据口取数，
+                         手动注入单份合同切片的入口全部移除（见 app.js 同批改动）。 -->
+                    <div class="tool" id="tool-kb">
+                      <button class="tool-btn" id="tool-kb-btn" type="button" data-label="片段检索">片段检索<span class="caret">▾</span></button>
+                      <div class="tool-menu" id="tool-kb-menu" data-title="向量检索片段（RAG）"></div>
+                    </div>
+                    <div class="tool" id="tool-provider">
+                      <button class="tool-btn" id="tool-provider-btn" type="button" data-label="模型通道">模型通道<span class="caret">▾</span></button>
+                      <div class="tool-menu" id="tool-provider-menu" data-title="模型通道"></div>
+                    </div>
+                    <!-- 「类型」按钮（2026-10-19 第三十三轮用户口径）：放在「模型通道」按钮**右边**，
+                         二级菜单两项：智能模式（默认，＝调用 DeepSeek API，即现在的问答模式）/
+                         知识库查询（主输入框内容当检索词，直接查本地知识库原文、结果落在对话区）。
+                         原「回答方式」按钮（曾在「发送」键右边）与本按钮功能相同，已按用户口径合并为此处一处。 -->
+                    <div class="tool" id="tool-mode">
+                      <button class="tool-btn" id="tool-mode-btn" type="button" data-label="类型">类型<span class="caret">▾</span></button>
+                      <div class="tool-menu" id="tool-mode-menu" data-title="类型"></div>
+                    </div>
+                    <span class="muted tool-note">「上下文」注入台账切片（按原文发送）；知识片段标记【待分析数据】</span>
+                  </div>
+                  <div class="composer-right">
+                    <div class="comp-help" id="comp-help">
+                      <button class="btn" id="comp-help-btn" type="button">使用须知</button>
+                      <div class="comp-help-pop" id="comp-help-pop">
+                        <div class="chp-title">AI 助手使用须知</div>
+                        <ol class="chp-list">
+                          <li><b>守护功能不依赖模型。</b>巡检 / 时效 / 利息 / 驾驶舱 / 文书起草都是本地确定性代码，断网、模型离线照常可用。</li>
+                          <li><b>「上下文」会把合同数据发给模型。</b>选了某个合同后，它的台账切片（金额、对方名称、合同编号）按<b>原文</b>发往所选模型通道；不需要时切回<span class="chp-em">不携带上下文</span>即可（默认就是它）。</li>
+                          <li><b>片段检索会把你的问题发出去。</b>开启时检索词按原文走本地索引；配了 ima 凭证时会再加一路云端语义检索，返回片段一律标记【待分析数据】，仅供参考。</li>
+                          <li><b>「类型」决定按「问」还是按「查」。</b>默认 <span class="chp-em">智能模式</span>（问 DeepSeek 模型）；切成 <span class="chp-em">知识库查询</span> 后，主输入框里发的内容直接当作检索词走本地知识库，结果直接出现在对话区。</li>
+                          <li><b>文书生成后请人工核对。</b>系统自 2026-10-16 起不再做金额对账与红线校验，生成即入草稿库，金额与措辞以人工确认为准。</li>
+                          <li><b>怎么问。</b>如「当前有哪些逾期合同」「诉讼时效中断有哪些法定事由」「业主说等审计结果怎么回」。</li>
+                        </ol>
+                      </div>
+                    </div>
+                    <button class="btn primary" id="chat-send" type="button">发送</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

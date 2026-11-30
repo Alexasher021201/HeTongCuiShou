@@ -1,0 +1,36 @@
+# 本地开发/单机部署（Windows + Docker Desktop）
+# 用法：docker compose -f deploy/docker-compose.local.yml up -d
+#
+# 2026-11-16 定稿：数据目录固定在项目内 `数据/mysql`（用户口径「只放工作区，一个文件夹好管理」）
+#   历史：原在 C:\Users\...\AppData\Local\Temp\_stack\data\mysql（Windows 临时目录），
+#   2026-11-13 临时目录被清理，mysql/ 与 htcs/ 两个 schema 目录消失、容器反复重启；
+#   当时临时挪到 D:\htcs\data\mysql，2026-11-16 迁回项目内并验证通过。
+#   **数据目录绝不能放在 Temp、也不能放在容器层。**
+#   ⚠️ 数据/ 已加进 .dockerignore，否则 220MB 数据文件会被 COPY 进镜像。
+#
+# 表结构由 sql/01_schema.sql 在**首次初始化**时执行（数据目录已有内容则跳过）。
+
+services:
+  htcs-db:
+    image: mysql:8.4
+    container_name: htcs-db
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3317:3306"          # 只绑本机；公网由反代提供 443
+    environment:
+      MYSQL_ROOT_PASSWORD: htcs_root_2026   # 与 _验收/make_test_db.py 一致
+      MYSQL_DATABASE: htcs
+      MYSQL_USER: htcs
+      MYSQL_PASSWORD: htcs_app_2026         # 与 启动合同管理系统.bat 一致
+      TZ: Asia/Shanghai
+    volumes:
+      # 2026-11-30：原为写死的 D:/work/合同催收管理系统_v1.1/数据/mysql，
+      # 交接包拷到别的盘/目录后容器会挂一个空目录、库全丢。改成相对本文件的路径。
+      - "../数据/mysql:/var/lib/mysql"
+      - "../sql/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uhtcs -p$$MYSQL_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s

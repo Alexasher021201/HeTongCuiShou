@@ -1,0 +1,71 @@
+# config.yaml —— 全部催收策略规则外置，改规则不改代码（设计 v1 §10 + v2 §10）
+# 仅需 Python 标准库：本文件由 scripts/config_loader.py（YAML 子集解析器）读取
+
+grace_periods:
+  demand_letter_days: 10          # 催款函限期（手册：5-10 日）
+  visit_after_letter_workdays: 5  # 函后上门谈判间隔
+
+level_up_rules:
+  lawyer_letter_overdue_days: 60  # 律师函触发：节点逾期超 60 日（另两触发由 actions 回填判定）
+  complaint_rules:
+    miit_overdue_days_min: 90     # 工信部平台：逾期天数下限
+    miit_amount_min: 50000        # 工信部平台：拖欠金额下限（元）
+    dc_tousu_amount_min: 1000000  # 国务院互联网+督查：金额下限
+    dc_tousu_overdue_days_min: 180
+
+statute:
+  # 2026-10-29 用户口径：**按 2 年**算（法定普通诉讼时效是 3 年，这里按公司内控收紧 1 年提前预警）。
+  years: 2
+  yellow_remaining_days: 365      # 【告警用】剩余 ≤365 天转黄（巡检生成告警，不是图上分档）
+  red_remaining_days: 180         # 【告警用】剩余 ≤180 天转红
+  # 【时效图专用】2026-10-29 用户口径：这张图只画**已经超过时效**的合同，按超期时长分档，
+  # 不再表达"即将超时"的预警含义。
+  #   ≤180 天 → 黄（刚过期）· ≤365 天 → 橙 · >365 天 → 红（过期最久）
+  overdue_tiers: [180, 365]
+  refresh_interval_days: 90       # 中断动作 90 天周期
+
+interest:
+  # ⚠️ 2026-10-15 用户口径：**暂不计利息**（"所有的利息都不算，目前没有利息"）。
+  #    置 false 时 rule_from_config 返回 DISABLED，全系统利息恒为 0
+  #    （KPI 利息累计 / 驾驶舱「回款与利息」/ 合同明细 / 文书里的「利息累计·本息合计」），
+  #    文书「利息口径」也写成「暂不计利息」，不会对外主张一份并不存在的利息。
+  #    以后要恢复计息：把 enabled 改回 true 即可，下面的法定/约定参数原样保留。
+  enabled: false
+  org_default: daily_5_per_10000  # 条例 17 条：未约定时日万分之五（机关/事业/大型企业）
+  lpr_1y: 3.00                    # 一年期 LPR（%），人工按最新值维护
+  lpr_markup_range: [0.30, 0.50]  # 非条例主体参照买卖合同解释 18 条加计区间（%）
+  day_base: 360                   # 年化折日基数
+
+# —— v2：数据分级与路由 ——
+# ⚠️ 2026-10-16 用户口径：本系统放到自建云服务器上运维，**脱敏 / 数据分级路由 / S3 拦截
+#    已整体删除**（见 文档/系统现状与接续.md（10-16 口径））。原先这里的数据分级（data_classes）、路由规则
+#    （routing）、两段式起草（two_stage_drafting）三段配置一并删掉 —— 台账切片与手打内容
+#    都按原文发往所选模型通道，不再做名称代号化 / 金额区间化 / 合同号哈希。
+providers_file: providers.yaml
+dashboard:
+  enabled: true
+  output: dashboard/index.html
+  snapshot_on_patrol: true
+ima:
+  enabled: true
+  role: [knowledge_rag, archive_mirror]
+  direction: local_to_ima_only    # 单向，权威源在本地（D7）
+  audit_weekly: true
+  archive_mirror: false           # 未知区6：ima 数据留存政策人工核读后再置 true 开启镜像
+                                  # （原先的 ima.sanitize_search_query 已随脱敏一并删除：
+                                  #   检索词按原文发往 ima.qq.com）
+
+# ⚠️ 2026-10-16 用户口径：文书落盘门禁（redline 红线词表 + draft_requirements 要素清单）
+#    与 verify_draft.py 一并删除 —— 起草不再做金额对账 / 红线扫描 / 要素齐全性校验。
+#    原先这里的 redline / draft_requirements 两段配置已删（见 文档/系统现状与接续.md（10-16 口径））。
+
+write_scope:                      # Agent 唯一写区（pre_write_hook 双保险）
+  - "文书草稿/"
+  - "台账/actions.csv"
+
+platform:
+  # ⚠️ 2026-11-27 核实：原 `daily_patrol: "0 9 * * *"` 这行**没有任何代码读它**，
+  #    定时任务从来不存在（只靠人点「立即巡检」）。删掉这个键是为了不让配置撒谎 ——
+  #    要真定时，请在宿主机装 crontab 调 `python scripts/patrol.py`，并让「上次执行时间」
+  #    在 /healthz 或页面上可见，否则失败了没人知道。
+  #    另：11-27 起巡检已不写任何业务数据，不跑也不会让页面数字变错。

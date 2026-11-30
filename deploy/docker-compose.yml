@@ -1,0 +1,104 @@
+# 合同催收管理系统 —— 服务器部署编排（2026-10-29 起：应用 + MySQL）
+#
+# 两个容器：
+#   htcs-db   MySQL 8.4，数据挂 ./data/mysql（删容器不丢数据）
+#   htcs-app  应用本体，只绑 127.0.0.1:8771，公网经 Caddy 反代
+#
+# 首次部署：db 首启会自动执行 sql/01_schema.sql 建表；
+#           历史数据用 sql/02_data.sql 单独导入（见 部署步骤.md）。
+services:
+  db:
+    image: mysql:8.4
+    container_name: htcs-db
+    restart: unless-stopped
+
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-htcs_root_2026}
+      MYSQL_DATABASE: htcs
+      MYSQL_USER: htcs
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-htcs_app_2026}
+
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --max-connections=200
+      - --innodb-buffer-pool-size=256M
+
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+      # 首次启动（数据目录为空）自动执行，建表；之后不会重复执行
+      - ./sql/01_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+
+    ports:
+      - "127.0.0.1:3307:3306"     # 只给宿主机排查用；容器间走内部网络
+
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uhtcs -p$$MYSQL_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "30m"
+        max-file: "3"
+
+  app:
+    # 2026-11-16：镜像 tag 跟着 APP_VERSION 走。升级时改这一行 + 传新镜像即可。
+    image: ${APP_IMAGE:-htcs:1.2.204}
+    container_name: htcs-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:8771:8771"
+
+    environment:
+      TZ: Asia/Shanghai
+      APP_HOST: 0.0.0.0
+      APP_PORT: "8771"
+      PYTHONUNBUFFERED: "1"
+      # 数据层：mysql（不设则回落 CSV，可应急回滚）
+      HTCS_DB: mysql
+      HTCS_DB_HOST: db
+      HTCS_DB_PORT: "3306"
+      HTCS_DB_USER: htcs
+      HTCS_DB_PASSWORD: ${MYSQL_PASSWORD:-htcs_app_2026}
+      HTCS_DB_NAME: htcs
+      # 附件存储（2026-10-30）：四项齐全才走 COS，缺一项自动回落本地磁盘
+      # 密钥放在同目录 .env 里，不进代码、不进 git
+      HTCS_COS_BUCKET: ${HTCS_COS_BUCKET:-}
+      HTCS_COS_REGION: ${HTCS_COS_REGION:-ap-guangzhou}
+      HTCS_COS_SECRET_ID: ${HTCS_COS_SECRET_ID:-}
+      HTCS_COS_SECRET_KEY: ${HTCS_COS_SECRET_KEY:-}
+      HTCS_COS_PREFIX: ${HTCS_COS_PREFIX:-htcs/附件}
+
+    volumes:
+      # 附件与文书仍是文件（体积大，以后可搬对象存储）
+      - ./data/附件:/app/附件
+      - ./data/文书草稿:/app/文书草稿
+      - ./data/备份:/app/备份
+      - ./data/runtime:/app/runtime
+
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8771/healthz',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

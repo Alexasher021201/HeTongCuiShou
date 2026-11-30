@@ -1,0 +1,51 @@
+# ⚠️ 已废弃（2026-11-16 归档）：这是 2026-10-22 的单容器方案（`build: .`、镜像 1.2.0、
+# 没有 MySQL 服务），已被 deploy/docker-compose.yml（应用 + MySQL 双容器）取代。
+# 仅留作历史参考，**不要直接使用**。
+
+# 合同催收管理系统 —— 对外发布（HTTPS 反代，2026-10-22）
+#
+# 什么时候用这个文件：域名已解析到本机、且（大陆服务器）已完成 ICP 备案。
+# 它在上面的 docker-compose.yml 之上加了一个 Caddy 容器，自动申请/续期证书并反代到 app。
+#
+# 用法：
+#   echo "APP_DOMAIN=cc.example.com" > .env      # 换成你的域名
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d --build
+#
+# 说明：
+#   · Caddy 自动走 Let's Encrypt；大陆服务器需 80/443 对公网开放、域名已备案。
+#   · app 仍只绑 127.0.0.1，公网只经 Caddy 进来（app 端口不对外）。
+#   · 若走内网/自签证书，把 CADDYFILE 换成 tls internal 即可。
+services:
+  app:
+    # 有了反代，宿主机端口继续保持只绑本机，公网访问一律走 caddy
+    ports:
+      - "127.0.0.1:8771:8771"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: htcc-caddy
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"          # HTTP/3
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?请先设置 APP_DOMAIN，例如 echo "APP_DOMAIN=cc.example.com" > .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  caddy_data:
+  caddy_config:

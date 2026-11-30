@@ -1,0 +1,36 @@
+# Caddy 反代配置（配合 docker-compose.tls.yml 使用）
+#
+# {$APP_DOMAIN} 由 compose 的 environment 注入。
+# Caddy 会自动为该域名申请并续期 Let's Encrypt 证书（需 80/443 可达、域名已备案）。
+
+{$APP_DOMAIN} {
+	encode gzip zstd
+
+	# 上传大表 / PDF 凭证：放宽请求体上限（默认 10MB 不够）
+	request_body {
+		max_size 128MB
+	}
+
+	# 反代到 app 容器（compose 内部 DNS 直接解析服务名）
+	reverse_proxy app:8771 {
+		# 台账导入大表时后端处理较久，超时给足
+		transport http {
+			read_timeout 300s
+			write_timeout 300s
+		}
+	}
+
+	# 安全响应头（应用本身没加，在这一层统一加）
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# 访问日志（滚动由 docker logging 控制）
+	log {
+		output stdout
+		format console
+	}
+}

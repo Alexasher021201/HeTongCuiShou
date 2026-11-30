@@ -1,0 +1,36 @@
+# providers.yaml —— 四 Provider 端点声明（v2 §4.7）
+# 密钥不进本文件：api_key_env 指向系统环境变量名。
+# 环境变量用法见 文档/系统现状与接续.md；密钥值只放服务器 .env，勿写入任何文档或提交。
+
+providers:
+  workbuddy:
+    kind: CHAT_PLATFORM           # 平台通道：v1.1 起经「自定义连接器」接入（OpenAI 兼容协议适配）
+    endpoint: ""                  # 连接器端点在 Web 设置页配置（存 runtime/config.json，优先于本文件）
+    api_key_env: ""               # 凭证同上：设置页填写，不进本文件
+    model: ""                     # 平台模型名（留空用宿主默认）
+    local: false
+    enabled: false                # 【未启用】仅作端点声明；实际启停由设置页连接器开关控制
+  deepseek_local:
+    kind: CHAT_OPENAI             # 本地 vLLM / Ollama（OpenAI 兼容协议）
+    endpoint: "http://127.0.0.1:11434/v1/chat/completions"
+    api_key_env: ""               # 本地服务通常无需密钥
+    model: "deepseek-r1"
+    local: true
+    enabled: false                # 【未启用】仅设计声明（v2 §4.7），本地通道未接入主链路。
+                                  # 文书起草的「填真值」环节由纯 Python 代码完成，不依赖本地模型。
+  deepseek_cloud:
+    kind: CHAT_OPENAI             # DeepSeek 云端 API
+    endpoint: "https://api.deepseek.com/chat/completions"
+    api_key_env: DEEPSEEK_API_KEY
+    model: "deepseek-v4.1-flash"  # 设计声明值；实际以 runtime/config.json 为准
+    local: false
+    enabled: true
+  ima:
+    kind: MCP_KNOWLEDGE           # ima 知识库/档案检索（MCP）；镜像推送端点未配置时仅知识库角色
+    endpoint: ""                  # 开启镜像同步时填写 ima MCP/HTTP 适配端点
+    api_key_env: IMA_API_KEY
+    model: ""
+    local: false
+    enabled: true
+# ⚠️ 2026-10-16：每家的 allowed_data_classes（S1/S2/S3 授权）已随「数据分级路由」一并删除
+#    —— 用户自建云服务器运维，不再按分级限制通道（见 文档/系统现状与接续.md（10-16 口径））。
