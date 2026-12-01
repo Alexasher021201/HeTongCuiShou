@@ -659,6 +659,46 @@ body:has(#view-settings.active) .nav-sub-item.active::after { border-color: #256
 .content { flex: 1; overflow-y: auto; padding: 20px 24px 40px; }
 .view { display: none; }
 .view.active { display: block; }
+/* 2026-11-30 用户口径（图2）：台账页最下面不该留一大片白 —— 池卡片往下延伸到底。
+ * ⚠️ 必须给卡片一个**确定高度**（calc），并让内部滚动区 flex:1 + min-height:0。
+ *    只写 flex:1 / min-height:300px 的话，滚动区会被内容撑到 1 万像素
+ *    （实测 cardBottom=10578），既没有"延伸到底"的效果，还会让 ResizeObserver
+ *    与窗口化来回触发、整页卡死（本轮实测踩到过一次）。 */
+#card-ledger-pool, #card-main-pool {
+  display: flex; flex-direction: column;
+  height: calc(100vh - 190px); min-height: 380px; margin-bottom: 0;
+}
+#card-ledger-pool > .scroll, #card-main-pool > .scroll {
+  flex: 1 1 0; min-height: 0; max-height: none;
+}
+/* ⚠️ 上面那条 display:flex 是 ID 选择器，会把浏览器默认的 [hidden]{display:none} 盖掉 ——
+ *    池筛选靠 hidden 属性切卡片，不补这一条就会出现"两张池卡片同时露一半"（本轮实测踩到）。 */
+#card-ledger-pool[hidden], #card-main-pool[hidden] { display: none; }
+#view-ledger > .card[hidden] { display: none; }
+/* 台账页顶部「当前池 + 导入/登记/修改」（2026-11-30）
+ * 用户口径（图1）：下拉框与右侧三个按钮要齐平。
+ * 做法：整行底对齐（靠 label 的 field 与按钮底边对齐），并把 select/按钮统一成 34px 高。 */
+#lg-scope-bar { align-items: flex-end; margin-bottom: 12px; }
+#lg-scope-bar .field { margin: 0; }
+#lg-scope-bar .field .f { margin-bottom: 4px; }
+#lg-scope { height: 34px; padding: 0 10px; font-size: 13px; }
+#lg-scope-bar .btn { height: 34px; padding: 0 14px; font-size: 13px; }
+/* 分页条（2026-11-30）：共 N 条 · 第 x/y 页 + 上一页/页码/下一页 */
+.tf-pager {
+  flex: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; padding: 10px 2px 2px; border-top: 1px solid var(--line); margin-top: 8px;
+}
+.tf-pager:empty { display: none; }
+.tf-pg-info { font-size: 12px; color: var(--ink-2); }
+.tf-pg-btns { display: inline-flex; align-items: center; gap: 4px; }
+.tf-pg-btn {
+  min-width: 30px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px;
+  background: #fff; color: var(--ink-2); font-size: 12px; cursor: pointer;
+}
+.tf-pg-btn:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+.tf-pg-btn.on { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+.tf-pg-btn:disabled { opacity: .45; cursor: not-allowed; }
+.tf-pg-gap { color: var(--ink-3); font-size: 12px; padding: 0 2px; }
 
 .card {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
@@ -674,9 +714,16 @@ body:has(#view-settings.active) .nav-sub-item.active::after { border-color: #256
  * 池改名、新建池、删除池先用它；以后节点抽屉里的危险操作也走同一个。 */
 .dlg-mask {
   position: fixed; inset: 0; background: rgba(16, 26, 53, .30);
-  display: flex; align-items: center; justify-content: center; z-index: 9000;
+  display: flex; align-items: center; justify-content: center;
+  /* 2026-12-01 用户口径（图3）：二次确认弹窗必须盖在「台账修改」等弹层**前面**。
+     原来 9000，低于 #lg-modal / .node-pop 的 9700 → 会被压在后面看不见。 */
+  z-index: 9800;
 }
 .dlg-mask[hidden] { display: none; }
+/* 2026-12-01 用户口径（图4）：确认弹窗里冒出一个空白输入框。
+ * 根因：`.dlg-field` 有自己的 display:block，会把 browser 默认的 [hidden]{display:none} 盖掉，
+ * 于是 dlgAsk 明明设了 hidden，输入框照样显示。 */
+.dlg-field[hidden] { display: none; }
 .dlg {
   width: 440px; background: #fff; border-radius: 12px;
   box-shadow: 0 18px 48px rgba(16, 26, 53, .22); overflow: hidden;
@@ -2041,31 +2088,44 @@ tr.row-flash > td { background: #fdf6e3 !important; transition: background .5s; 
 
 /* ============ 表格左侧冻结（2026-10-27） ============
  * 用户反馈：台账池 38 列、横向滚动时左侧列被裁成半截，看着"不完整"。
- * 做法：冻结「序号」+「项目名称」两列（名称列宽 200px 固定，序号 54px），
+ * 做法：冻结「档案编号」+「项目名称」两列（编号列 118px、名称列 200px），
  *       冻结区右侧加阴影，让"滑动"看起来是有意的，而不是被切坏。
  * ⚠️ 不要用 table-layout: fixed 去压列宽 —— 试过，38 列反而被撑到 1 万像素。
+ * ⚠️ 2026-11-30：这两条规则是**按位置**写的。序号列已隐藏（LG_HIDDEN_SRC），
+ *    第 1 列变成「档案编号」，所以宽度必须从 76（原序号宽度）改成 118，
+ *    第 2 列的 left 也要跟着从 76 改成 118 —— 否则档案编号被压成 76px、编号显示不全。
+ *    以后若再增删前置列，这两处必须同步改。
+ * ⚠️ 2026-12-01（可拖动列宽）：宽度不再写死 118 / 200，改读表格元素上的 CSS 变量
+ *    `--tf-w1` / `--tf-w2`（app.js 的 tfApplyWidths 每次写 colgroup 时同步写这两个变量，
+ *    值就是第 1 / 第 2 列的实际宽度）。默认值仍是 118 / 200，没拖过时与以前逐像素一致。
+ *    第 2 列 sticky 的 left **必须**跟着第 1 列宽度走，否则拖动第 1 列会压住或留缝。
  */
 #lg-contracts thead th:nth-child(1), #rm-contracts thead th:nth-child(1),
 #lg-contracts tbody td:nth-child(1), #rm-contracts tbody td:nth-child(1) {
   position: sticky; left: 0; z-index: 3; background: var(--panel-2);
-  /* 2026-10-30：54px 装不下「编号 + 手标」，手标被省略号吃掉（用户看到「1...」而非「1手」）。
-     加宽到 76px，并让编号列不省略 —— 手标是标签，必须始终可见。 */
-  min-width: 76px; max-width: 76px;
-  white-space: nowrap; overflow: visible; text-overflow: clip;
+  /* 132px：装得下「CY-JL-2019-001」这种 13 位编号（实测 118 会连正常编号都截成
+   * 「CY-JL-2019-0…」，用户看不清；132 留了余量）+ 表头「档案编号 ▾」+ 手动登记行的「手」标 */
+  min-width: var(--tf-w1, 132px); max-width: var(--tf-w1, 132px);
+  /* 2026-12-01 用户口径：编号太长要**像业主列一样省略号截断**，不许溢出盖到下一列。
+   * 原来这里是 overflow:visible + text-overflow:clip（为了「手」标不被裁），
+   * 结果源表里一格写两个编号（`CY-JL-2020-007 / CY-JL-2020-021`）时直接压到业主文字上。
+   * 手标是 inline-block 且只挂在短编号（手工登记）上，不会被截；完整编号点格子看「看全文」。 */
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* 表头的冻结列要压住数据行的冻结列 */
 #lg-contracts thead th:nth-child(1), #rm-contracts thead th:nth-child(1) { z-index: 45; }
 #lg-contracts tbody td:nth-child(1), #rm-contracts tbody td:nth-child(1) { background: #fff; }
+/* 2026-12-01 用户口径：**第 2 列不再冻结**（只有第 1 列和最后一列定住）。
+ * 原因：两列都定住时，底部横向滚动条拖动时前两列盖在内容上、右侧可视区只剩一小条，
+ * 用户原话「前两列不随拖动条移动，很不方便」。
+ * 这里只保留宽度（默认 200，可由表头拖动改），不再 position:sticky、不再加左侧阴影。 */
 #lg-contracts thead th:nth-child(2), #rm-contracts thead th:nth-child(2),
 #lg-contracts tbody td:nth-child(2), #rm-contracts tbody td:nth-child(2) {
-  position: sticky; left: 76px; z-index: 3; background: var(--panel-2);
-  min-width: 200px; max-width: 200px;
-  box-shadow: 2px 0 6px -2px rgba(22, 33, 59, .18);
+  min-width: var(--tf-w2, 200px); max-width: var(--tf-w2, 200px);
 }
 #lg-contracts tbody td:nth-child(2), #rm-contracts tbody td:nth-child(2) {
   background: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-#lg-contracts thead th:nth-child(2), #rm-contracts thead th:nth-child(2) { z-index: 45; }
 #lg-contracts tbody tr:hover td:nth-child(1),
 #lg-contracts tbody tr:hover td:nth-child(2),
 #rm-contracts tbody tr:hover td:nth-child(1),
@@ -2517,6 +2577,14 @@ body.no-write .ro-tip {
 .col-pref[hidden] { display: none; }
 .cp-hd { display: flex; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line);
   font-size: 13px; font-weight: 500; }
+/* 「清除全部」（2026-12-01 用户口径）：放在标题右侧，点一下把所有勾选去掉 ——
+ * 表格会真的变空并提示去勾选（不是回落默认列，见 app.js colPrefLabels）。 */
+.cp-clear {
+  margin-left: auto; border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+  font-size: 11.5px; font-weight: 400; line-height: 1; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+}
+.cp-clear:hover { border-color: #d9534f; color: #d9534f; background: #fff7f7; }
+.cp-hd .cp-clear + .cp-x { margin-left: 8px; }
 .cp-x { margin-left: auto; cursor: pointer; color: var(--ink-3); font-size: 15px; line-height: 1; }
 .cp-body { overflow: auto; padding: 6px 8px; flex: 1; min-height: 0; }
 .cp-item { display: flex; align-items: center; gap: 8px; padding: 6px 6px; font-size: 12px;
@@ -2759,3 +2827,132 @@ table.tf-fixedw thead th,
 table.tf-fixedw tbody td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 table.tf-fixedw .cq-hwrap { max-width: 100%; }
 table.tf-fixedw .cq-hlabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ============ 台账表头拖动调列宽（2026-12-01 用户口径「让用户自己调整」） ============
+ * 把手 = th 右边缘 6px 的透明竖条，正好落在 th 的 padding-right 里 —— 不压筛选 ▾ 按钮。
+ * 只有 table.tf-resizable（台账两张表，app.js 的 tfRegister 里声明）才显示把手。
+ * 拖动中整页 cursor 变 col-resize、禁选中文本（body.tf-col-resizing 由 app.js 加）。
+ *
+ * ⚠️ 下面那条 min/max 放权**必须带 .tf-fixedw**：只在固定布局（colgroup 已写好）时生效。
+ *    测量阶段 tfLockWidths 会先移除 .tf-fixedw 退回 auto 布局 —— 那时若也放权，
+ *    量出来的自然宽就变了（等于偷偷改了默认列宽）。
+ *    要放权的原因：#lg-contracts td:nth-child(2){min-width:200px}、nth-child(n+19){min-width:110px}、
+ *    tbody td{max-width:240px} 这几条都会把用户拖出来的宽度又拉回去。
+ */
+th.cq-th { position: relative; }
+.tf-grip { display: none; }
+table.tf-resizable th.cq-th > .tf-grip {
+  display: block; position: absolute; top: 0; right: 0;
+  width: 6px; height: 100%; z-index: 8; cursor: col-resize; background: transparent;
+}
+.tf-grip::after {
+  content: ""; position: absolute; top: 22%; left: 2px;
+  width: 1px; height: 56%; border-radius: 1px; background: transparent;
+}
+table.tf-resizable th.cq-th:hover > .tf-grip::after { background: #c3cee0; }
+table.tf-resizable th.cq-th > .tf-grip:hover::after,
+table.tf-resizable th.cq-th > .tf-grip.on::after { background: var(--brand); width: 2px; }
+body.tf-col-resizing { cursor: col-resize; user-select: none; }
+/* 拖动中鼠标可能落在 td 上（它们有 cursor:pointer），统一压成 col-resize，别闪 */
+body.tf-col-resizing * { cursor: col-resize !important; }
+
+table.tf-fixedw.tf-resizable thead th,
+table.tf-fixedw.tf-resizable tbody td { min-width: 0 !important; max-width: none !important; }
+
+/* ============ 列分隔线（2026-12-01 用户口径：列与列之间一条很淡的竖线） ============
+ * 用 inset box-shadow 而不是 border-right：
+ *   ① 不占列宽 —— table-layout:fixed 下 border 会让每列的实际内容区差 1px，拖动调宽时对不上；
+ *   ② sticky 的冻结列上也能正常显示（border 在 sticky 边缘偶尔会跟着滚动闪）。
+ * 只给台账两张池表加；首页 / 队列 / 动作流水保持原样（列少，本来就分得清）。
+ * 最后一列不画：它右边就是表格边缘，而且那条已经有自己的左侧阴影（逾期列 sticky 规则）。
+ */
+#lg-contracts thead th:not(:last-child),
+#lg-contracts tbody td:not(:last-child),
+#rm-contracts thead th:not(:last-child),
+#rm-contracts tbody td:not(:last-child) {
+  /* .09 ≈ 白底上的 #F1F2F4：肉眼是一条很淡的线，但缩放到 67% 截图时仍能看见（.055 会直接消失） */
+  box-shadow: inset -1px 0 0 rgba(22, 33, 59, .09);
+}
+
+/* 空表提示行（2026-12-01 用户口径）：**只是背景文字，不要长得像按钮** ——
+ * 原来沿用数据行的 cursor:pointer + hover 灰蓝底，鼠标一过整条变色，像能点。
+ * 这里把 hover 高亮、手型都掐掉；点击也不再弹「看全文」（见 app.js 的 cell-pop 委托）。 */
+tbody tr.tf-empty-row:hover { background: transparent; }
+#lg-contracts tbody td.tf-empty,
+#rm-contracts tbody td.tf-empty,
+#wb-contracts tbody td.tf-empty,
+#cq-table tbody td.tf-empty,
+#lg-actions tbody td.tf-empty {
+  cursor: default; text-align: center; color: var(--ink-3);
+  box-shadow: none;
+}
+#lg-contracts tbody td.tf-empty:hover,
+#rm-contracts tbody td.tf-empty:hover,
+#wb-contracts tbody td.tf-empty:hover,
+#cq-table tbody td.tf-empty:hover,
+#lg-actions tbody td.tf-empty:hover { background: transparent !important; }
+
+/* ============ 智能工作台 · 今日待办标题行（2026-12-01 用户口径「红框里有点拥挤」）============
+ * 原来：标题 + 灰色说明挤在一行，统计又单占一行，三行信息挤在一起。
+ * 现在：左「今日待办」/ 右「全部 · 红 · 黄」三个筛选按钮（同一行横着放），统计缩成一行小字。
+ * 按钮上的数量与表格同源（renderTodoCard 里统一塞），不另算一套。
+ */
+.todo-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.todo-hd h3 { margin: 0; }
+.todo-sev { display: inline-flex; align-items: center; gap: 6px; }
+.todo-sev button {
+  border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+  font-size: 12px; line-height: 1; padding: 5px 10px; border-radius: 999px; cursor: pointer;
+}
+.todo-sev button b { margin-left: 5px; font-weight: 600; }
+.todo-sev button:hover { border-color: var(--brand); color: var(--brand); }
+.todo-sev button.on { border-color: var(--brand); color: var(--brand); background: #eef3ff; }
+.todo-sev button[data-sev="红"].on { border-color: #d9534f; color: #b83b36; background: #fff5f5; }
+.todo-sev button[data-sev="黄"].on { border-color: #d8a200; color: #8a5a00; background: #fffaf0; }
+.todo-sub { font-size: 12px; color: var(--ink-3); margin-bottom: 8px; }
+.todo-sub b { color: var(--ink-2); font-weight: 600; }
+.todo-sub-dim { margin-left: 8px; color: var(--ink-3); }
+
+/* 合同概况 / 今日待办也加列分隔线（与台账同一套：.09 的 inset 细线，不占列宽） */
+#wb-contracts thead th:not(:last-child),
+#wb-contracts tbody td:not(:last-child),
+#dash-alerts thead th:not(:last-child),
+#dash-alerts tbody td:not(:last-child) {
+  box-shadow: inset -1px 0 0 rgba(22, 33, 59, .09);
+}
+
+/* 今日待办「级别」列（2026-12-01 用户口径「统一红和黄的样式」）：
+ * 原来红是裸红字（.gate-bad 无底色），黄是黄底胶囊 —— 并排看着像两种东西。
+ * 现在统一成同一种胶囊，只差颜色（红 .tag.L3 / 黄 .tag.L2）。
+ * .tag 默认带 margin:0 6px 4px 0，表格里会撑歪，这里清掉。 */
+#dash-alerts .sev-tag { margin: 0; padding: 2px 9px; border-radius: 6px; font-size: 12px; line-height: 18px; }
+
+/* ============ 台账修改：检索区 / 档案编号 / 附件（2026-12-01 用户口径） ============ */
+/* 弹窗里已经有一个「台账修改」大标题，卡片自带的那行 h3 是重复的（图1 顶部拥挤是它占的）*/
+#lg-modal #ed-card > .row:first-child h3 { display: none; }
+#lg-modal #ed-card > .row:first-child { justify-content: flex-end; }
+/* 2026-12-01 用户口径：新增合同登记同理 —— 弹窗标题已写「新增合同登记」，卡片内那行删掉 */
+#lg-modal #ct-card > .row:first-child h3 { display: none; }
+#lg-modal #ct-card > .row:first-child { justify-content: flex-end; }
+#ed-search-row { align-items: center; gap: 8px; margin: 0 0 10px; }
+#ed-search-row #ed-search-by { width: 150px; flex: none; height: 34px; padding: 0 8px; font-size: 13px; }
+#ed-srch-wrap { position: relative; flex: 1 1 320px; min-width: 240px; }
+#ed-srch-wrap > input { width: 100%; height: 34px; }
+#ed-search-menu { max-height: 320px; overflow: auto; }
+/* 候选一行：左边编号（等宽字、定宽对齐），右边名称 */
+.ed-srch-item { display: flex; gap: 10px; align-items: baseline; }
+.ed-srch-cid { font-family: var(--mono); font-size: 12px; color: var(--ink-3); flex: none; min-width: 104px; }
+.ed-srch-name { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-srch-empty { padding: 8px 12px; font-size: 12px; color: var(--ink-3); }
+/* 项目档案编号：只读回显（不可修改） */
+.ed-cidrow { align-items: baseline; gap: 10px; margin: -2px 0 12px; }
+.ed-cidrow b { font-family: var(--mono); font-size: 13px; color: var(--ink); }
+/* 附件列：上传按钮 + 已上传文件名 */
+.ed-att-list { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+.ed-att-link { font-size: 12px; color: var(--brand); text-decoration: none; border-bottom: 1px dashed currentColor; }
+.ed-att-link:hover { color: #2459d6; }
+/* 二次确认弹窗里逐行显示「旧值 → 新值」（\n 分行） */
+#dlgMsg { white-space: pre-line; }
+
+/* 筛选面板语义提示（2026-12-01 QA）：默认全选时「取消勾选 = 排除」，与常见表格相反 */
+.cq-hint { font-size: 11px; line-height: 1.5; color: var(--ink-3); margin: 2px 0 6px; }

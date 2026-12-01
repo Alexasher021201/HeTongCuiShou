@@ -126,7 +126,9 @@
             <span class="muted" id="wbc-tip"></span>
           </div>
           <div class="row cq-chips" id="wbc-chips" hidden></div>
-          <div class="scroll" style="max-height:260px"><table id="wb-contracts" data-tf="wb"></table></div>
+          <!-- 2026-12-01 用户口径：这一屏要能看到约 10 行，并加分页（原来 260px 只露 4~5 行） -->
+          <div class="scroll" style="max-height:470px"><table id="wb-contracts" data-tf="wb"></table></div>
+          <div class="tf-pager" id="wbc-pager" data-tf-pager="wb"></div>
         </div>
                 <!-- 2026-11-28 用户口径：AI 助手改成全局悬浮窗（右下角，可拖动），见 body 末尾。
              这里只留一句指向说明，不再内嵌聊天区。 -->
@@ -135,9 +137,21 @@
              2026-11-28 用户口径：「我说这个位置放今日待办」—— 清单留在驾驶舱原位；
              AI 悬浮窗里的「待办」只是同一份数据的精简视图，数据源仍是 /api/dashboard。 -->
         <div class="card" style="margin-top:12px">
-          <h3>今日待办<span class="hint">一个合同一行；红→黄，同级按欠款从多到少</span></h3>
-          <div class="row"><span class="muted" id="dash-alert-tip"></span></div>
-          <div class="scroll" style="max-height:360px"><table id="dash-alerts"></table></div>
+          <!-- 2026-12-01 用户口径：标题那一块太挤 —— 标题 + 级别筛选按钮同行，
+               统计信息单独一行；表格加高到约 10 行并分页（原来只列前 50 个、不翻页）。 -->
+          <div class="todo-hd">
+            <h3>今日待办</h3>
+            <div class="todo-sev" id="todo-sev" role="group" aria-label="按级别筛选">
+              <button type="button" data-sev="" class="on">全部<b id="todo-n-all">0</b></button>
+              <button type="button" data-sev="红">红<b id="todo-n-red">0</b></button>
+              <button type="button" data-sev="黄">黄<b id="todo-n-yellow">0</b></button>
+            </div>
+          </div>
+          <div class="todo-sub" id="dash-alert-tip"></div>
+          <div class="scroll" style="max-height:470px">
+            <table id="dash-alerts" data-tf="todo"></table>
+          </div>
+          <div class="tf-pager" id="todo-pager" data-tf-pager="todo"></div>
         </div>
       </section>
 
@@ -272,6 +286,19 @@
 
       <!-- ================= 台账与数据 ================= -->
       <section class="view" id="view-ledger">
+        <!-- 2026-11-30 用户口径：台账页加「池筛选」，一次只展示一个池；
+             导入 / 新增登记 / 台账修改 跟随这里的选择，弹窗里不再让人选池。
+             ⚠️ 只放前两个池（润达池/晨越池）：导入接口目前只认这两个 key，
+                自建池(p3+)仍按原样单独成卡，别把它塞进这里（会静默写错池）。 -->
+        <div class="row" id="lg-scope-bar">
+          <div class="field" style="min-width:200px;margin:0">
+            <label class="f">当前池</label>
+            <select id="lg-scope"></select>
+          </div>
+          <button class="btn" id="lg-open-imp" type="button" title="导入 Excel / CSV">导入数据</button>
+          <button class="btn" id="lg-open-ct" type="button" title="手工登记一份合同">新增登记</button>
+          <button class="btn" id="lg-open-ed" type="button" title="修改台账里已有合同的栏目">台账修改</button>
+        </div>
         <!-- 润达池：**只有经营部/超级管理员可见**（2026-10-23 用户口径）；
              其他身份登录后由 app.js 整块移除，池下拉里也删掉「润达池」选项 -->
         <div class="card" id="card-ledger-pool">
@@ -293,14 +320,12 @@
             <button class="btn" id="lgc-clear" type="button" disabled>清除全部筛选</button>
             <span class="muted" id="lgc-tip"></span>
             <button class="btn" data-col-pref="ledger" type="button" title="选择要显示的列">列设置</button>
-            <button class="btn" id="lg-open-imp" type="button" title="导入 Excel / CSV">导入数据</button>
-            <button class="btn" id="lg-open-ct" type="button" title="手工登记一份合同">新增登记</button>
-            <button class="btn" id="lg-open-ed" type="button" title="修改台账里已有合同的栏目">台账修改</button>
           </div>
           <div class="row cq-chips" id="lgc-chips" hidden></div>
-          <div class="scroll" style="max-height:420px"><table id="lg-contracts" data-tf="lg"></table></div>
+          <div class="scroll"><table id="lg-contracts" data-tf="lg"></table></div>
+          <div class="tf-pager" id="lg-pager" data-tf-pager="lg"></div>
         </div>
-        <div class="card">
+        <div class="card" id="card-main-pool" hidden>
           <h3 class="pool-head"><span class="pool-name" data-pool-title="1"
               title="与第一个池对等的第二份台账 · 同栏同筛选 · 点表头 ▾ 逐列筛选"></span>
             <span class="pool-cnt" data-pool-cnt="1"></span>
@@ -318,7 +343,8 @@
             <button class="btn" data-col-pref="main" type="button" title="选择要显示的列">列设置</button>
           </div>
           <div class="row cq-chips" id="rmc-chips" hidden></div>
-          <div class="scroll" style="max-height:420px"><table id="rm-contracts" data-tf="rm"></table></div>
+          <div class="scroll"><table id="rm-contracts" data-tf="rm"></table></div>
+          <div class="tf-pager" id="rm-pager" data-tf-pager="rm"></div>
         </div>
         <div id="extra-pools"></div>
         <div class="card" id="imp-card">
@@ -375,12 +401,29 @@
           </div>
           <div class="card" id="ed-card">
             <div class="row" style="justify-content:space-between;align-items:flex-start">
-              <h3 style="margin:0">台账修改<span class="hint">栏目＝导入表全量表头（导入多少表头就露多少栏）· 能写回台账的栏从候选里搜着选，其余栏只读</span></h3>
+              <h3 style="margin:0">台账修改<span class="hint">先按「项目名称」或「项目档案编号」检索并选中合同，再改下面的栏目；档案编号不可修改</span></h3>
               <div class="field" style="min-width:180px;margin:0"><label class="f">选择池</label>
                 <select id="ed-pool">
                   <option value="ledger"></option>
                   <option value="main"></option>
                 </select></div>
+            </div>
+            <!-- 检索区（2026-12-01 用户口径）：两种检索方式二选一 —— 项目名称 / 项目档案编号 -->
+            <div class="row" id="ed-search-row">
+              <select id="ed-search-by" title="选择检索方式">
+                <option value="name">项目名称</option>
+                <option value="cid">项目档案编号</option>
+              </select>
+              <div class="ed-srch" id="ed-srch-wrap">
+                <input id="ed-search-q" autocomplete="off" placeholder="输入项目名称关键字…">
+                <div class="combo-menu ed-srch-menu" id="ed-search-menu" hidden></div>
+              </div>
+              <span class="muted" id="ed-search-tip"></span>
+            </div>
+            <div class="row ed-cidrow">
+              <span class="muted">项目档案编号</span>
+              <b id="ed-cid">—</b>
+              <span class="readonly-badge" title="档案编号是主键，不允许修改">只读</span>
             </div>
             <div class="grid grid-2" id="ed-fields"></div>
             <div class="row">
@@ -878,7 +921,7 @@
 
 <!-- 列设置面板（2026-11-19）：只控制源表列，节点/逾期两列固定保留 -->
 <div class="col-pref" id="colPref" hidden>
-  <div class="cp-hd"><span>显示哪些列</span><span class="cp-x" id="colPrefX">×</span></div>
+  <div class="cp-hd"><span>显示哪些列</span><button class="cp-clear" type="button" id="colPrefNone" title="取消所有勾选：表格会变成空表，只提示去勾选">清除全部</button><span class="cp-x" id="colPrefX">×</span></div>
   <div class="cp-body" id="colPrefList"></div>
   <div class="cp-ft">
     <button class="btn" type="button" id="colPrefAll">全选</button>

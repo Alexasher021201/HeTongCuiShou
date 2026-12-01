@@ -2431,9 +2431,11 @@ def api_add_receivable(data: dict) -> dict:
         return {"ok": False, "error": "合同编号不存在"}
     try:
         due = date.fromisoformat(str(data["due_date"])) if str(data.get("due_date", "")).strip() else None
-        amt = Decimal(str(data["amount"])) if str(data.get("amount", "")).strip() else Decimal("0")
-    except Exception as e:
-        return {"ok": False, "error": f"格式错误: {e}"}
+        amt = Decimal(_num_norm(str(data["amount"]))) if str(data.get("amount", "")).strip() else Decimal("0")
+    except Exception:
+        # 2026-12-01 QA：原来这里直接把异常拼进提示，用户填「abc」会看到
+        # 「格式错误: [<class 'decimal.ConversionSyntax'>]」—— 改成说人话。
+        return {"ok": False, "error": "金额或日期格式不正确（金额只能填数字，日期用日期选择器）"}
     # 2026-11-30 用户口径：节点金额不许为负。`api_update_receivable` 早就拦了，
     # **新增这条路原来没拦** —— 图 6/7 那个 ¥-11,000 的进度款就是这么进来的。
     # 注意：收款明细（node_payment）的负数仍允许，那是红冲/退款，不是这里。
@@ -6039,6 +6041,112 @@ def _attach_unlink(cid: str, fname: str, pool: str = "") -> bool:
         return False
 
 
+# ---------------- 合同级附件（2026-12-01 用户口径） ----------------
+# 「其他附件（立项批复／成果文件／定案表／履约评价表）」这类列原来只能看文字，
+# 现在给它一个上传入口：PDF / Word / Excel。文件走 attach_store（COS / 本地自动选），
+# **列的值存文件名列表**（`;` 分隔）—— 台账、导出、文书读到的仍是同一列文本，
+# 不新增字段、不改任何口径。
+_CONTRACT_ATTACH_EXT = (".pdf", ".doc", ".docx", ".xls", ".xlsx")
+
+
+def _attach_magic_ok(fname: str, raw: bytes) -> bool:
+    """扩展名与文件头必须一致（防改后缀绕过类型检查）。"""
+    low = fname.lower()
+    if low.endswith(".pdf"):
+        return raw[:5] == b"%PDF-"
+    if low.endswith((".docx", ".xlsx")):
+        return raw[:4] == b"PK\x03\x04"                              # OOXML 就是 zip
+    if low.endswith((".doc", ".xls")):
+        return raw[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"        # 老 OLE2
+    return False
+
+
+def api_contract_attach_upload(data: dict) -> dict:
+    """上传一个合同级附件（base64 直传），并把文件名追加到指定栏目。
+
+    写库复用 `_apply_edit_row`（同一套权限校验 / 审计 / 派生列重算），
+    所以「附件列」与其它栏的写入口只有一个。
+    """
+    _deny = _ledger_denied()
+    if _deny:
+        return _deny
+    cid = str(data.get("contract_id") or "").strip()
+    field = str(data.get("field") or "").strip()
+    fname = _attach_safe_name(data.get("file_name", ""))
+    b64 = str(data.get("file_b64") or "").strip()
+    if not cid or not field:
+        return {"ok": False, "error": "缺少 合同编号 或 栏目"}
+    low = fname.lower()
+    if not low.endswith(_CONTRACT_ATTACH_EXT):
+        return {"ok": False, "error": "只支持 PDF / Word(.doc/.docx) / Excel(.xls/.xlsx)"}
+    if not b64:
+        return {"ok": False, "error": "文件内容为空"}
+    try:
+        raw = base64.b64decode(b64, validate=False)
+    except Exception as e:
+        return {"ok": False, "error": f"文件解码失败：{e}"}
+    if not raw:
+        return {"ok": False, "error": "文件内容为空"}
+    if len(raw) > ATTACH_MAX_BYTES:
+        return {"ok": False,
+                "error": f"文件过大（{len(raw)/1048576:.1f}MB），上限 {ATTACH_MAX_BYTES//1048576}MB"}
+    if not _attach_magic_ok(fname, raw):
+        return {"ok": False, "error": "文件内容与扩展名不符（不是有效的 PDF/Word/Excel）"}
+    _raw_pool = str(data.get("pool") or "").strip()
+    pool = _norm_pool(_raw_pool)
+    if _raw_pool and pool not in {p["key"] for p in _pools_for(_current_company_id())}:
+        return {"ok": False, "error": f"池不存在：{_raw_pool}"}
+
+    path = _pool_dir(pool) / "contracts.csv"
+    rows = repo.read_table(path)
+    hit = _alias_hit(cid, (r.get("contract_id", "") for r in rows))
+    if hit is None:
+        return {"ok": False, "error": f"合同不存在：{cid}"}
+    row = next(r for r in rows if str(r.get("contract_id", "")) == hit)
+    cur = str(row.get(field) or "").strip()
+    # 源表这一列常填占位符（`/`、`-`、`无`、`0`）—— 那不是文件名，别拼进去
+    _junk = ("/", "／", "-", "—", "－", "无", "0")
+    names = [x.strip() for x in cur.split(";")
+             if x.strip() and x.strip() not in _junk]
+    if fname not in names:
+        names.append(fname)
+    try:
+        attach_store.put(cid, fname, raw, _current_company_id())
+    except Exception as e:
+        return {"ok": False, "error": f"保存文件失败：{type(e).__name__}: {e}"}
+    val = ";".join(names)
+    r = _apply_edit_row({"contract_id": cid, "changes": {field: val}}, _pool_dir(pool))
+    if not r.get("ok"):
+        return r
+    return {"ok": True, "value": val, "file": fname}
+
+
+def api_contract_attach(q: dict) -> dict:
+    """读一个合同级附件（预览/下载）。只做可见性校验，不写任何东西。"""
+    cid = str((q or {}).get("contract_id") or "").strip()
+    name = _attach_safe_name((q or {}).get("name", ""))
+    if not cid or not name:
+        return {"ok": False, "error": "缺少 合同编号 或 文件名"}
+    deny = _ensure_contract_visible(cid)
+    if deny:
+        return {"ok": False, "error": "合同不存在或无权查看"}
+    try:
+        raw = attach_store.fetch(cid, name, _current_company_id())
+    except Exception as e:
+        return {"ok": False, "error": f"读取失败：{type(e).__name__}: {e}"}
+    if not raw:
+        return {"ok": False, "error": "文件不存在"}
+    low = name.lower()
+    ctype = ("application/pdf" if low.endswith(".pdf")
+             else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+             if low.endswith(".docx")
+             else "application/msword" if low.endswith(".doc")
+             else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+             if low.endswith(".xlsx")
+             else "application/vnd.ms-excel")
+    return {"ok": True, "bytes": raw, "ctype": ctype, "name": name}
+
+
 def api_attachment_upload(data: dict) -> dict:
     """上传一个 PDF 作为某条动作的备注附件（base64 直传，仅本机落盘）。
 
@@ -9531,6 +9639,15 @@ def api_pool_contracts_any(q: dict | None = None) -> dict:
     rows = [contract_brief(led, cfg, c, today)
             for c in sorted(led.contracts, key=_row_sort_key)
             if vis is None or c.contract_id in vis]
+    # 2026-12-01 QA 修复：**这个分支原来完全忽略 q** —— `/api/contracts?pool=ledger&q=xxx`
+    # 会返回整池 250 条（不报错、只是数错），与不带 pool 的 `/api/contracts?q=xxx`
+    # 行为不一致，脚本/第三方按池搜索时会被误导。现在与主分支同一口径（编号/名称/业主）。
+    _kw = str(q.get("q") or "").strip().lower()
+    if _kw:
+        rows = [r for r in rows
+                if _kw in str(r.get("contract_id") or "").lower()
+                or _kw in str(r.get("name") or "").lower()
+                or _kw in str(r.get("counterparty") or "").lower()]
     return {"contracts": rows, "pool": pool,
             "extra_cols": _ext_cols_live("contracts", d),
             "columns": _ledger_columns_all(d),
@@ -9641,9 +9758,11 @@ def api_add_pool_receivable(data: dict) -> dict:
         return {"ok": False, "error": "合同编号不存在（重名池）"}
     try:
         due = date.fromisoformat(str(data["due_date"])) if str(data.get("due_date", "")).strip() else None
-        amt = Decimal(str(data["amount"])) if str(data.get("amount", "")).strip() else Decimal("0")
-    except Exception as e:
-        return {"ok": False, "error": f"格式错误: {e}"}
+        amt = Decimal(_num_norm(str(data["amount"]))) if str(data.get("amount", "")).strip() else Decimal("0")
+    except Exception:
+        # 2026-12-01 QA：原来这里直接把异常拼进提示，用户填「abc」会看到
+        # 「格式错误: [<class 'decimal.ConversionSyntax'>]」—— 改成说人话。
+        return {"ok": False, "error": "金额或日期格式不正确（金额只能填数字，日期用日期选择器）"}
     import csv as _csv
     path = POOL_DIR / "receivables.csv"
     ext_keys = _ext_col_keys("receivables", POOL_DIR)
@@ -10439,7 +10558,9 @@ SCOPE_ENFORCE = str(os.environ.get("HTCS_SCOPE_ENFORCE", "")).strip() == "1"
 #   /api/attachment  —— do_GET 里特判（附件下载，内部按 _visible_cids 判权）
 _SCOPE_EXTRA = {"/api/me": SCOPE_LOGIN,
                 "/api/attachment": SCOPE_LOGIN,
-                "/api/node_attachment": SCOPE_LOGIN}
+                "/api/node_attachment": SCOPE_LOGIN,
+                # 2026-12-01：合同级附件下载（走字节流分支，权限在 api_contract_attach 里按合同可见性判）
+                "/api/contract_attach": SCOPE_LOGIN}
 
 
 def _scope_of(path: str, method: str = "GET"):
@@ -10494,6 +10615,8 @@ ROUTES_POST = {
     "/api/nodes_batch": (SCOPE_WRITE, lambda b: api_add_nodes_batch(b)),
     "/api/actions": (SCOPE_WRITE, lambda b: api_append_action(b)),
     "/api/attachment_upload": (SCOPE_WRITE, lambda b: api_attachment_upload(b)),
+    # 合同级附件（2026-12-01）：台账修改里「其他附件…」那一栏的上传入口（PDF/Word/Excel）
+    "/api/contract_attach_upload": (SCOPE_WRITE, lambda b: api_contract_attach_upload(b)),
     "/api/attachment_delete": (SCOPE_WRITE, lambda b: api_attachment_delete(b)),
     # 应收节点收款凭证（2026-10-22）：每个已收款节点下面挂 PDF
     "/api/node_attachment_upload": (SCOPE_WRITE, lambda b: api_node_attachment_upload(b)),
@@ -11177,6 +11300,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, _data, r["ctype"],
                                   headers={"Content-Disposition":
                                            f"inline; filename*=UTF-8''{_q2(r.get('name', 'attachment.pdf'))}"})
+            except Exception as e:
+                return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
+        # 合同级附件预览/下载（2026-12-01）：字节流直出，字节来自 attach_store（COS / 本地）
+        if u.path == "/api/contract_attach":
+            try:
+                q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                r = api_contract_attach(q)
+                if not r.get("ok"):
+                    return self._send(404, {"ok": False, "error": r.get("error", "附件不存在")})
+                from urllib.parse import quote as _q3
+                return self._send(200, r["bytes"], r["ctype"],
+                                  headers={"Content-Disposition":
+                                           f"inline; filename*=UTF-8''{_q3(r.get('name', 'file'))}"})
             except Exception as e:
                 return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
         if u.path in ROUTES_GET:
