@@ -10,7 +10,8 @@
      根因：卡片是垂直居中的，错误提示一出现/换行就把卡片撑高，grid 居中立刻重新居中 → 整块位移；
      窗口高度刚好在临界点时还会因为冒出纵向滚动条再横移一次。
      治法：①错误区高度写死（两行），文案再长也不改卡片高度；②滚动条占位恒定；
-     ③关掉滚动锚定；④窄屏不再横向溢出。四件一起，卡片位置在任何状态下都是同一个坐标。 */
+     ③关掉滚动锚定；④窄屏不再横向溢出。四件一起，卡片位置在任何状态下都是同一个坐标。
+     ⚠️ 2026-12-02 新增的「账号下拉」也用绝对定位（不占流），就是为了不破坏这套防跳动。 */
   html { scrollbar-gutter: stable; }
   body {
     display: grid; place-items: center; min-height: 100vh; margin: 0;
@@ -29,8 +30,10 @@
   .login-card h1 { font-size: 17px; margin: 0 0 4px; }
   .login-card .sub { font-size: 12px; color: var(--ink-3); margin-bottom: 18px; }
   .login-card .field { margin-bottom: 12px; }
-  .login-card input { width: 100%; box-sizing: border-box; }
-  .login-card button { width: 100%; margin-top: 4px; }
+  .login-card input[type="text"], .login-card input[type="password"], .login-card input:not([type]) {
+    width: 100%; box-sizing: border-box;
+  }
+  .login-card button[type="submit"] { width: 100%; margin-top: 4px; }
   /* 固定两行高度：错误文案从无到有、从一行变两行，卡片高度都不变（不跳）。
      超长文案超出两行用省略号，完整内容挂 title，悬停可看。 */
   .login-err {
@@ -39,29 +42,80 @@
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   }
   .login-foot { margin-top: 14px; font-size: 11px; color: var(--ink-3); line-height: 1.7; }
+
+  /* ---- 账号下拉（2026-12-02）：记住登录过的账号，点 ▾ 选一个 ----
+     ⚠️ 绝对定位 + z-index 9999：①不撑高卡片（防跳动）；②压过 Edge/Chrome 自己的
+     「自动填充账号」建议框（浏览器那个是原生下拉，我们只能保证我们的在上面、且关掉它的建议源）。 */
+  .acct-wrap { position: relative; display: flex; align-items: center; }
+  .acct-wrap input { padding-right: 30px; }
+  .acct-caret {
+    position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+    width: 24px; height: 24px; border: 0; background: none; border-radius: 6px;
+    color: var(--ink-3); font-size: 11px; line-height: 1; cursor: pointer;
+  }
+  .acct-caret:hover { background: #eef2f7; color: var(--ink-2); }
+  .acct-caret[hidden] { display: none; }
+  .acct-menu {
+    position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 9999;
+    max-height: 208px; overflow: auto;
+    background: #fff; border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 12px 30px rgba(22, 33, 59, .16);
+  }
+  .acct-menu[hidden] { display: none; }
+  .acct-item {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px 10px; font-size: 13px; color: var(--ink); cursor: pointer;
+  }
+  .acct-item + .acct-item { border-top: 1px solid #f1f4f9; }
+  .acct-item:hover { background: #f4f7ff; }
+  .acct-item b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .acct-pw { flex: none; font-size: 10.5px; color: #3563d6; background: #eef4ff;
+    border-radius: 4px; padding: 1px 5px; }
+  .acct-del { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px;
+    background: none; color: var(--ink-3); font-size: 14px; line-height: 1; cursor: pointer; }
+  .acct-del:hover { background: #feecec; color: #c0392b; }
+  .chk-row { display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin: 2px 0 12px; }
+  .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+    color: var(--ink-2); cursor: pointer; user-select: none; }
+  .chk input { width: 14px; height: 14px; accent-color: var(--brand); margin: 0; }
+  .chk-tip { font-size: 11px; color: var(--ink-3); }
 </style>
 </head>
 <body>
-<form class="login-card" id="login-form" autocomplete="on">
+<!-- autocomplete="off" + 密码框 new-password：压制 Edge/Chrome 自带的「记住的账号密码」建议框，
+     否则它会和我们自己的账号下拉叠在一起（用户 12-02 明确要求处理这个遮挡）。 -->
+<form class="login-card" id="login-form" autocomplete="off">
   <div class="login-logo">CT</div>
   <h1 id="login-title">登录合同催收管理系统</h1>
   <div class="sub" id="login-sub">账号由经营部管理员分配</div>
 
   <div class="field" id="row-name" hidden>
     <label class="f">姓名</label>
-    <input id="f-name" autocomplete="name" placeholder="例如 张三">
+    <input id="f-name" autocomplete="off" placeholder="例如 张三">
   </div>
   <div class="field">
     <label class="f">账号</label>
-    <input id="f-account" autocomplete="username" placeholder="管理员给你的账号" required>
+    <div class="acct-wrap" id="acct-wrap">
+      <input id="f-account" autocomplete="off" placeholder="管理员给你的账号" required>
+      <button type="button" class="acct-caret" id="f-account-caret" hidden
+              aria-label="选择已记住的账号" aria-expanded="false">▾</button>
+      <div class="acct-menu" id="f-account-menu" hidden></div>
+    </div>
   </div>
   <div class="field">
     <label class="f">密码</label>
-    <input id="f-password" type="password" autocomplete="current-password" placeholder="至少 6 位" required>
+    <input id="f-password" type="password" autocomplete="new-password" placeholder="至少 6 位" required>
   </div>
   <div class="field" id="row-pwd2" hidden>
     <label class="f">确认密码</label>
     <input id="f-password2" type="password" autocomplete="new-password" placeholder="再输一次">
+  </div>
+
+  <div class="chk-row" id="row-remember">
+    <label class="chk"><input type="checkbox" id="f-remember">记住密码</label>
+    <span class="chk-tip">账号默认记住；密码只存在这台电脑上</span>
   </div>
 
   <button class="btn primary" type="submit" id="login-btn">登录</button>
@@ -75,6 +129,140 @@
 (function () {
   var IS_SETUP = false;
   var $ = function (s) { return document.querySelector(s); };
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  /* ---------- 记住的账号 / 密码（2026-12-02 用户口径） ----------
+   * 规则：
+   *   · 在本页登录成功过的账号 → **默认记住账号**（下拉里能选）；
+   *   · 只有勾了「记住密码」的，才额外记住密码；
+   *   · 在下拉里点 × 删掉账号 → 同时删掉它的密码记录；
+   *   · 存 localStorage，密码做过一次异或再 base64（等同浏览器「记住密码」的强度，
+   *     只是防"打开控制台一眼看到明文"，不是真正的加密，公共电脑别勾）。 */
+  var LS_ACCTS = "htcs_login_accts";
+  var LS_PWDS = "htcs_login_pwds";
+  var PW_KEY = "htcs-local-v1";
+  function encPwd(s) {
+    try {
+      var out = "";
+      for (var i = 0; i < s.length; i++) {
+        out += String.fromCharCode(s.charCodeAt(i) ^ PW_KEY.charCodeAt(i % PW_KEY.length));
+      }
+      return btoa(unescape(encodeURIComponent(out)));
+    } catch (e) { return ""; }
+  }
+  function decPwd(b) {
+    try {
+      var raw = decodeURIComponent(escape(atob(b)));
+      var out = "";
+      for (var i = 0; i < raw.length; i++) {
+        out += String.fromCharCode(raw.charCodeAt(i) ^ PW_KEY.charCodeAt(i % PW_KEY.length));
+      }
+      return out;
+    } catch (e) { return ""; }
+  }
+  function readAccts() {
+    try { var a = JSON.parse(localStorage.getItem(LS_ACCTS) || "[]"); return Array.isArray(a) ? a : []; }
+    catch (e) { return []; }
+  }
+  function readPwds() {
+    try { var o = JSON.parse(localStorage.getItem(LS_PWDS) || "{}"); return (o && typeof o === "object") ? o : {}; }
+    catch (e) { return {}; }
+  }
+  function writeAccts(a) { try { localStorage.setItem(LS_ACCTS, JSON.stringify(a.slice(0, 10))); } catch (e) {} }
+  function writePwds(o) { try { localStorage.setItem(LS_PWDS, JSON.stringify(o)); } catch (e) {} }
+
+  function paintMenu() {
+    var menu = $("#f-account-menu"), caret = $("#f-account-caret");
+    if (!menu || !caret) return;
+    var accts = readAccts(), pwds = readPwds();
+    caret.hidden = !accts.length;
+    if (!accts.length) { menu.hidden = true; menu.innerHTML = ""; return; }
+    menu.innerHTML = accts.map(function (a) {
+      return '<div class="acct-item" data-acct="' + esc(a) + '" role="option">'
+        + '<b title="' + esc(a) + '">' + esc(a) + "</b>"
+        + (pwds[a] ? '<span class="acct-pw">已记密码</span>' : "")
+        + '<button type="button" class="acct-del" data-del="' + esc(a)
+        + '" aria-label="删除这个账号">×</button></div>';
+    }).join("");
+  }
+
+  function fillAccount(a) {
+    var box = $("#f-account");
+    if (box) box.value = a || "";
+    var pwds = readPwds();
+    var pw = $("#f-password"), rem = $("#f-remember");
+    if (a && pwds[a]) {
+      if (pw) pw.value = decPwd(pwds[a]);
+      if (rem) rem.checked = true;
+    } else {
+      if (pw) pw.value = "";
+      if (rem) rem.checked = false;
+    }
+  }
+
+  function rememberAfterLogin(account, password, remember) {
+    var list = readAccts().filter(function (x) { return x !== account; });
+    list.unshift(account);
+    writeAccts(list);
+    var pwds = readPwds();
+    if (remember) pwds[account] = encPwd(password);
+    else delete pwds[account];
+    writePwds(pwds);
+  }
+
+  function closeMenu() {
+    var m = $("#f-account-menu"), c = $("#f-account-caret");
+    if (m) m.hidden = true;
+    if (c) c.setAttribute("aria-expanded", "false");
+  }
+
+  function bindRememberUi() {
+    var caret = $("#f-account-caret"), menu = $("#f-account-menu");
+    if (caret && menu) {
+      caret.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (!readAccts().length) return;
+        var open = !menu.hidden;
+        if (open) { closeMenu(); return; }
+        paintMenu();
+        menu.hidden = false;
+        caret.setAttribute("aria-expanded", "true");
+      });
+      menu.addEventListener("click", function (e) {
+        e.stopPropagation();
+        var del = e.target.closest("[data-del]");
+        if (del) {
+          var a = del.getAttribute("data-del");
+          writeAccts(readAccts().filter(function (x) { return x !== a; }));
+          var pwds = readPwds();
+          delete pwds[a];                       // 删账号 = 连密码一起删
+          writePwds(pwds);
+          if ($("#f-account").value.trim() === a) fillAccount("");
+          paintMenu();
+          if (!readAccts().length) closeMenu();
+          return;
+        }
+        var item = e.target.closest("[data-acct]");
+        if (!item) return;
+        fillAccount(item.getAttribute("data-acct"));
+        closeMenu();
+      });
+      document.addEventListener("click", function (e) {
+        if (!menu.hidden && !e.target.closest("#acct-wrap")) closeMenu();
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") closeMenu();
+      });
+    }
+    // 上次登录过的账号：默认回填最近一个（有记住密码就连密码一起填）
+    var accts = readAccts();
+    if (accts.length && !$("#f-account").value) fillAccount(accts[0]);
+    paintMenu();
+  }
 
   function showErr(msg) {
     var e = $("#login-err");
@@ -85,6 +273,9 @@
   function applyMode() {
     $("#row-name").hidden = !IS_SETUP;
     $("#row-pwd2").hidden = !IS_SETUP;
+    // 初始化管理员时不做「记住密码」（还没有正式账号体系）
+    var rr = $("#row-remember");
+    if (rr) rr.hidden = IS_SETUP;
     $("#login-title").textContent = IS_SETUP ? "初始化经营部管理员" : "登录合同催收管理系统";
     $("#login-sub").textContent = IS_SETUP ? "系统还没有任何账号，先创建第一个管理员"
                                             : "账号由经营部管理员分配";
@@ -97,8 +288,8 @@
   // 先问后端：需不需要初始化
   fetch("/api/setup_state", { credentials: "same-origin" })
     .then(function (r) { return r.json(); })
-    .then(function (d) { IS_SETUP = !!d.needs_setup; applyMode(); })
-    .catch(function () { applyMode(); });
+    .then(function (d) { IS_SETUP = !!d.needs_setup; applyMode(); bindRememberUi(); })
+    .catch(function () { applyMode(); bindRememberUi(); });
 
   $("#login-form").addEventListener("submit", async function (e) {
     e.preventDefault();
@@ -124,6 +315,11 @@
       });
       var d = await r.json();
       if (!r.ok || !d.ok) { showErr(d.error || "登录失败"); $("#login-btn").disabled = false; return; }
+      // 登录成功才算"记住"：账号必记，密码看勾选
+      if (!IS_SETUP) {
+        var rem = $("#f-remember");
+        rememberAfterLogin(account, password, !!(rem && rem.checked));
+      }
       location.replace("/");
     } catch (err) {
       showErr("网络错误：" + err.message);

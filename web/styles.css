@@ -29,7 +29,9 @@ html, body {
 #app { display: flex; height: 100vh; overflow: hidden; }
 
 .sidebar {
-  width: 232px; flex: 0 0 232px; background: #101a35; color: #cdd6ea;
+  /* 2026-12-02 用户口径：「左侧红框颜色有点深了，让它浅一些」。
+   * #101a35 → #1d2949：整体亮度抬一档，正文 #cdd6ea 对比度约 9:1，仍够清晰。 */
+  width: 232px; flex: 0 0 232px; background: #1d2949; color: #d3dbec;
   display: flex; flex-direction: column; padding: 18px 12px; gap: 4px;
   overflow-y: auto; scrollbar-width: thin;
 }
@@ -322,6 +324,23 @@ body:has(#view-settings.active) .nav-sub-item.active::after { border-color: #256
 .settings-panel .grid-2 .field { margin-bottom: 0; }
 #usr-table th, #usr-table td { white-space: nowrap; }
 #usr-table td:nth-child(5) { white-space: normal; }
+/* 2026-12-02 用户口径（截图）：账号表「身份」列被挤得只剩「经」「超」一个字 + 下拉箭头。
+ * 身份下拉给足宽度，片区列（内容只有「不需要」三字）收窄让位。 */
+#usr-table th:nth-child(3), #usr-table td:nth-child(3) { min-width: 112px; }
+#usr-table td:nth-child(3) select { width: 100%; min-width: 100px; }
+/* 2026-12-02 用户口径（截图）：身份列被挤得只剩「经」「超」，片区列却白白占 230px。
+ * auto 布局下列宽 = 内容 + 按比例分剩余空间，写 width/max-width 都压不动（实测仍 230），
+ * 所以整表改固定布局、按用途分配百分比：身份给足、片区收到 7%，操作列留 25% 放四个按钮。 */
+#usr-table { table-layout: fixed; }
+#usr-table th:nth-child(1), #usr-table td:nth-child(1) { width: 11%; }  /* 姓名 */
+#usr-table th:nth-child(2), #usr-table td:nth-child(2) { width: 11%; }  /* 登录账号 */
+#usr-table th:nth-child(3), #usr-table td:nth-child(3) { width: 10%; }  /* 身份 */
+#usr-table th:nth-child(4), #usr-table td:nth-child(4) { width: 19%; }  /* 企业 */
+#usr-table th:nth-child(5), #usr-table td:nth-child(5) { width: 7%; }   /* 片区（只有「不需要」）*/
+#usr-table th:nth-child(6), #usr-table td:nth-child(6) { width: 11%; }  /* 台账归属名 */
+#usr-table th:nth-child(7), #usr-table td:nth-child(7) { width: 6%; }   /* 状态 */
+#usr-table th:nth-child(8), #usr-table td:nth-child(8) { width: 25%; }  /* 操作 */
+#usr-table tbody td { overflow: hidden; text-overflow: ellipsis; }
 #usr-table .role-tag { white-space: nowrap; }
 .settings-actions {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -1104,6 +1123,11 @@ label.f .tag { margin: 0 0 0 6px; padding: 1px 8px; vertical-align: 1px; }
 }
 .ai-win[hidden] { display: none; }
 .ai-win.dragging { box-shadow: 0 22px 56px rgba(15, 23, 42, .3); }
+/* 2026-12-02 用户口径：窗口能拉大（原来固定 420×640）。
+ * resize:both 出浏览器自带手柄（右下角），尺寸由 app.js 记到 localStorage；
+ * 再给个双击标题栏一键放大（980×760）当兜底。 */
+.ai-win { resize: both; min-width: 340px; min-height: 380px;
+  max-width: calc(100vw - 24px); max-height: calc(100vh - 100px); }
 
 .ai-head {
   flex: none; display: flex; align-items: center; gap: 8px;
@@ -2956,3 +2980,24 @@ tbody tr.tf-empty-row:hover { background: transparent; }
 
 /* 筛选面板语义提示（2026-12-01 QA）：默认全选时「取消勾选 = 排除」，与常见表格相反 */
 .cq-hint { font-size: 11px; line-height: 1.5; color: var(--ink-3); margin: 2px 0 6px; }
+
+/* ============ 列表「点一行」保持高亮（2026-12-02 用户口径） ============
+ * 覆盖智能工作台两表 / 台账两池 / 催收队列 / 文书草稿列表（见 app.js ROW_HL_TABLES）。
+ * 用 !important 压过冻结列自己的白底（#lg-contracts tbody td:nth-child(1){background:#fff}）
+ * 和表头的灰底；悬停时再深一档，让"选中"和"鼠标划过"能分开。 */
+/* ⚠️ 必须逐个带表 id：台账的 `#lg-contracts tbody td:hover{background:#eef1f6!important}`
+ * 是 ID 级选择器，光写 `tbody tr.row-active>td` 会被它压掉（实测选中的行一悬停就变回 hover 灰）。 */
+#wb-contracts tbody tr.row-active > td,
+#dash-alerts tbody tr.row-active > td,
+#lg-contracts tbody tr.row-active > td,
+#rm-contracts tbody tr.row-active > td,
+#cq-table tbody tr.row-active > td,
+#dr-list tbody tr.row-active > td { background: #e8f0ff !important; }
+#wb-contracts tbody tr.row-active:hover > td,
+#dash-alerts tbody tr.row-active:hover > td,
+#lg-contracts tbody tr.row-active:hover > td,
+#rm-contracts tbody tr.row-active:hover > td,
+#cq-table tbody tr.row-active:hover > td,
+#dr-list tbody tr.row-active:hover > td { background: #dbe7ff !important; }
+/* 关闭按钮的旧逻辑：顶栏「-- ms」延迟显示对用户没意义（2026-12-02 用户口径），隐藏掉 */
+#status-latency { display: none !important; }

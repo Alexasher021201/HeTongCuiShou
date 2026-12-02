@@ -2097,6 +2097,7 @@ function tfRender(F, keepTop) {
   // 2026-11-30：横向位置放到**最后**恢复 —— tfLockWidths 写 colgroup 才把表宽撑回来，
   // 早恢复会被"表还很窄"再夹一次 0，看起来就是"保存节点后进度条跳回最左边"。
   if (keepTop && box0) box0.scrollLeft = _left;
+  rowHlRestore(el);            // 重绘后把用户选中的那一行补回高亮（2026-12-02）
 }
 /* 表格窗口化（2026-11-19）
  * 只画可视区那几十行，其余用两条占位行撑住滚动条高度。
@@ -2111,6 +2112,46 @@ function tfScrollBox(F) { const el = $(F.table); return el ? el.parentElement : 
 function pageScrollBox() {
   return document.querySelector(".content") || document.scrollingElement || null;
 }
+
+/* ============ 列表「点一行」保持高亮（2026-12-02 用户口径） ============
+ * 「点一行，这行一直高亮，直到点别的行 / 翻页 / 点编号跳去台账」。
+ * 覆盖：智能工作台两表、台账两池、催收队列、文书工作台的草稿列表。
+ * 翻页和窗口化重绘都会把 <tr> 重建，所以要按「行文本前 80 字」当 key 恢复 ——
+ * 换页后原行不在这一页，自然就找不到，高亮随之消失（正是用户要的行为）。
+ * ⚠️ 用 key 而不是行号：台账每页 20 行、窗口化只画可视区，行号会飘。 */
+const ROW_HL_TABLES = ["wb-contracts", "dash-alerts", "lg-contracts", "rm-contracts", "cq-table", "dr-list"];
+function rowHlKey(tr) { return (tr.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80); }
+function rowHlMark(tbl, tr) {
+  if (!tbl) return;
+  tbl.querySelectorAll("tbody tr.row-active").forEach(function (x) { x.classList.remove("row-active"); });
+  if (!tr) { tbl.removeAttribute("data-row-active"); return; }
+  tr.classList.add("row-active");
+  tbl.setAttribute("data-row-active", rowHlKey(tr));
+}
+function rowHlRestore(tbl) {
+  if (!tbl) return;
+  const k = tbl.getAttribute("data-row-active");
+  if (!k) return;
+  const hit = Array.prototype.slice.call(tbl.querySelectorAll("tbody tr"))
+    .find(function (x) { return rowHlKey(x) === k; });
+  if (hit) hit.classList.add("row-active");
+  else tbl.removeAttribute("data-row-active");
+}
+function rowHlClearAll() {
+  ROW_HL_TABLES.forEach(function (id) {
+    const t = document.getElementById(id);
+    if (!t) return;
+    t.querySelectorAll("tbody tr.row-active").forEach(function (x) { x.classList.remove("row-active"); });
+    t.removeAttribute("data-row-active");
+  });
+}
+document.addEventListener("click", function (e) {
+  const tbl = e.target.closest ? e.target.closest("table") : null;
+  if (!tbl || ROW_HL_TABLES.indexOf(tbl.id) < 0) return;
+  const tr = e.target.closest("tbody tr");
+  if (!tr || tr.classList.contains("tf-empty-row") || tr.classList.contains("tf-spacer")) return;
+  rowHlMark(tbl, tr);
+});
 /* 2026-11-24 修「翻页后空白 + 滚动条按页变长」两个症状，根因都在这里：
  *   ① 空白：tfBody 会把 scrollTop 归零，分页追加时再把 scrollTop 恢复成原值，
  *      但窗口还停在"第 0 行起"，视口正好落在尾部占位行上 → 满屏空白，直到下一次滚动才重画。
@@ -2165,6 +2206,7 @@ function tfRenderRows(F) {
       + '" style="height:' + ((vN - eDraw) * TF_ROW_H) + 'px;padding:0;border:0"></td></tr>';
   }
   body.innerHTML = out;
+  rowHlRestore(el);            // 窗口化重绘同样会清掉高亮，按 key 补回来（2026-12-02）
   F._win = { s: s, e: eDraw };
   // 视口已越过已加载区 → 请分页方补页（lgLoadMore 自带 loading/allLoaded 去重）。
   if (e > loaded && !F._allLoaded && typeof F.rowNeed === "function") {
@@ -3873,6 +3915,49 @@ function aiBind() {
     drag.addEventListener("pointerup", stop);
     drag.addEventListener("pointercancel", stop);
   }
+  /* 2026-12-02 用户口径：AI 窗要能拉大（原来固定 420×640，看东西太窄）。
+   * 尺寸手柄交给 CSS `resize: both`，这里只管两件事：
+   *   ① 把用户拉过的尺寸记下来（localStorage，下次打开还是这个大小）；
+   *   ② 双击标题栏 = 一键放大 / 还原（省得去抠右下角那个小手柄）。 */
+  try {
+    const _sz = JSON.parse(localStorage.getItem("htcs_ai_size") || "null");
+    if (_sz && _sz.w >= 340 && _sz.h >= 380) {
+      win.style.width = Math.min(_sz.w, window.innerWidth - 32) + "px";
+      win.style.height = Math.min(_sz.h, window.innerHeight - 100) + "px";
+    }
+  } catch (err) {}
+  if (typeof ResizeObserver !== "undefined") {
+    let _zt = null;
+    new ResizeObserver(function () {
+      if (win.hidden) return;                 // 收起时尺寸是 0，别把 0 存进去
+      clearTimeout(_zt);
+      _zt = setTimeout(function () {
+        try {
+          localStorage.setItem("htcs_ai_size",
+            JSON.stringify({w: win.offsetWidth, h: win.offsetHeight}));
+        } catch (e) {}
+      }, 350);
+    }).observe(win);
+  }
+  if (drag) {
+    drag.addEventListener("dblclick", function (e) {
+      if (e.target.closest("button")) return;      // 双击关闭按钮不算
+      const maxed = win.dataset.maxed === "1";
+      if (maxed) {
+        win.dataset.maxed = "";
+        win.style.width = win.dataset.prevW || "";
+        win.style.height = win.dataset.prevH || "";
+      } else {
+        win.dataset.prevW = win.style.width;
+        win.dataset.prevH = win.style.height;
+        win.dataset.maxed = "1";
+        win.style.width = Math.min(window.innerWidth - 48, 980) + "px";
+        win.style.height = Math.min(window.innerHeight - 120, 760) + "px";
+      }
+      win.style.left = ""; win.style.top = "";     // 回到默认贴右下
+      aiPlace();
+    });
+  }
   window.addEventListener("resize", function () { aiPlace(); });
   // 默认落地页就是智能工作台（#view-chat 带 active），它的下半屏有待办卡 ——
   // 不点侧栏也必须自己把数据取回来，否则首屏那张表是空的。
@@ -4490,6 +4575,8 @@ async function locateContractRow(pool, cid, ref) {
  * 池的判断优先用内部 id（两池编号会重，id 全局唯一）；今日待办的行只有编号，退化为按编号找。
  */
 async function gotoLedgerContract(cid, ref, name) {
+  // 2026-12-02：用户口径「点编号跳去台账」= 结束上一处选中，这里统一清掉
+  rowHlClearAll();
   const nav = document.querySelector('.nav-item[data-view="ledger"]');
   if (nav) nav.click();
   await new Promise(function (r) { setTimeout(r, 80); });
@@ -8652,6 +8739,7 @@ async function loadDraftView() {
         `<button class="btn small" data-open="${esc(x.path)}">查看</button>` +
         `<button class="btn small danger" data-del="${esc(x.path)}">删除</button>` +
         `</span>`]));
+    rowHlRestore($("#dr-list"));
     $$("#dr-list [data-open]").forEach(b => b.addEventListener("click", async () => {
       const r = await api("/api/draft?path=" + encodeURIComponent(b.dataset.open));
       if (r.ok) showDraft(r.content, "草稿库：" + b.dataset.open,

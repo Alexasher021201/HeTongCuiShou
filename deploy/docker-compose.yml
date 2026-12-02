@@ -48,7 +48,7 @@ services:
 
   app:
     # 2026-11-16：镜像 tag 跟着 APP_VERSION 走。升级时改这一行 + 传新镜像即可。
-    image: ${APP_IMAGE:-htcs:1.2.205}
+    image: ${APP_IMAGE:-htcs:1.2.207}
     container_name: htcs-app
     restart: unless-stopped
     depends_on:
