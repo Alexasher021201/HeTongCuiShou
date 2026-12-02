@@ -6003,9 +6003,16 @@ def _attach_safe_name(name: str) -> str:
     return base
 
 
-def _attach_path(cid: str, fname: str) -> Path:
-    """附件完整路径：附件/<档案键>/<安全文件名>。合同编号留空登记时用 _safe_name 兜底。"""
-    return ATTACH_DIR / _safe_name(cid) / fname
+def _attach_path(cid: str, fname: str, company_id: str = "") -> Path:
+    """附件完整路径。**唯一口径 = `attach_store.local_path`**，这里不再自己拼。
+
+    2026-12-02 实测事故：原来这里写 `ATTACH_DIR / _safe_name(cid) / fname`（不带企业），
+    而上传、`exists()`、`delete()` 走的都是 `attach_store`（带企业前缀）。于是
+    「判断存在」用 `附件/jinze/CY-JL-2020-002/…`（有），「取路径」用
+    `附件/CY-JL-2020-002/…`（没有）→ 点开凭证直接 FileNotFoundError。
+    同一个事实只留一个拼接点，别再复制第二份。
+    """
+    return attach_store.local_path(cid, fname, company_id)
 
 
 def _attach_set_column(aid: str, fname: str, ledger_dir=None) -> bool:
@@ -6351,7 +6358,7 @@ def api_attachment(q: dict) -> dict:
         # COS 私有桶：给一个短期签名链接，由浏览器直接去取（不经过应用转发）
         return {"ok": True, "redirect": attach_store.presign(hit.contract_id, fname, _co),
                 "name": fname, "ctype": "application/pdf"}
-    p = _attach_path(hit.contract_id, fname)
+    p = _attach_path(hit.contract_id, fname, _co)
     return {"ok": True, "path": p, "name": fname,
             "ctype": "application/pdf"}
 
@@ -6534,7 +6541,7 @@ def api_node_attachment(q: dict) -> dict:
                     "name": fname, "ctype": "application/pdf"}
         except Exception as e:
             return {"ok": False, "error": f"取回凭证失败：{type(e).__name__}: {e}"}
-    p = _attach_path(cid, fname)
+    p = _attach_path(cid, fname, _co)
     return {"ok": True, "path": p, "name": fname, "ctype": "application/pdf"}
 
 

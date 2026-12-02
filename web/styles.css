@@ -3001,3 +3001,55 @@ tbody tr.tf-empty-row:hover { background: transparent; }
 #dr-list tbody tr.row-active:hover > td { background: #dbe7ff !important; }
 /* 关闭按钮的旧逻辑：顶栏「-- ms」延迟显示对用户没意义（2026-12-02 用户口径），隐藏掉 */
 #status-latency { display: none !important; }
+
+/* ============ 日期弹层（2026-12-02 用户口径：所有日期控件禁用滚轮） ============
+ * 为什么要有这个：原生日历面板里滚轮会翻月份，而它是浏览器 UI（不在 DOM 里），
+ * 事件拦不住 —— 只能自绘。见 app.js 的 openDatePanel()。
+ * 层级 9900：节点抽屉/模态最高 9800，面板必须压在最上面（抽屉里也有日期框）。 */
+.dt-panel {
+  position: fixed; z-index: 9900; width: 276px; padding: 8px;
+  background: #fff; border: 1px solid #e5e7eb; border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .14);
+  font-family: inherit; font-size: 13px; color: #1f2937;
+  user-select: none; overscroll-behavior: contain;
+}
+.dtp-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; }
+.dtp-title {
+  border: 0; background: transparent; cursor: pointer; padding: 3px 8px; border-radius: 6px;
+  font-family: inherit; font-size: 13px; font-weight: 500; color: #1f2937;
+}
+.dtp-title:hover { background: #f3f4f6; }
+.dtp-nav { display: flex; gap: 4px; }
+.dtp-nav button {
+  width: 24px; height: 24px; padding: 0; cursor: pointer; line-height: 1;
+  border: 1px solid #e5e7eb; border-radius: 6px; background: #fff;
+  font-family: inherit; font-size: 12px; color: #374151;
+}
+.dtp-nav button:hover { background: #f3f4f6; border-color: #d1d5db; }
+.dtp-week, .dtp-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+.dtp-week span { padding: 4px 0; text-align: center; font-size: 11px; color: #9ca3af; }
+.dtp-d {
+  height: 30px; padding: 0; border: 0; background: transparent; border-radius: 6px;
+  cursor: pointer; font-family: inherit; font-size: 13px; color: #374151;
+}
+.dtp-d:hover { background: #eff6ff; }
+.dtp-d.out { color: #cbd5e1; }
+.dtp-d.today { box-shadow: inset 0 0 0 1px #93c5fd; }
+.dtp-d.sel { background: #2563eb; color: #fff; }
+.dtp-d.sel:hover { background: #1d4ed8; }
+.dtp-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 2px 4px 6px; }
+.dtp-months button {
+  height: 34px; border: 0; border-radius: 6px; cursor: pointer;
+  background: #f8fafc; font-family: inherit; font-size: 13px; color: #374151;
+}
+.dtp-months button:hover { background: #eff6ff; }
+.dtp-months button.sel { background: #2563eb; color: #fff; }
+.dtp-foot {
+  display: flex; justify-content: space-between; margin-top: 6px; padding: 8px 6px 2px;
+  border-top: 1px solid #f1f5f9;
+}
+.dtp-foot button {
+  border: 0; background: transparent; cursor: pointer;
+  font-family: inherit; font-size: 13px; color: #2563eb;
+}
+.dtp-foot button:hover { text-decoration: underline; }

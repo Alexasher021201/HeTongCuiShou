@@ -5154,6 +5154,213 @@ function nodeSumHtml(list, src) {
  *
  * 代价（已与用户确认可接受）：日期变成**只能点选、不能手打**。样式见 styles.css 的 `.dt-wrap` 段。
  * 幂等：同一个 wrap 只绑一次；重复调用安全（每次增删改都会重新调）。 */
+/* ============================================================================
+ * 日期弹层（2026-12-02 用户口径：**所有日期控件都禁用滚轮**）
+ *
+ * 为什么要自己画：
+ *   ① 输入框上滚一下滚轮，Chrome 会把 date 的值改掉 —— 手一抖日期就变了，
+ *      用户没注意点保存，存下去就是错数据。这一层可以用 capture 阶段的 wheel 拦住。
+ *   ② 原生日历面板里滚轮会翻月份，而原生面板是**浏览器 UI**：不在 DOM 里、
+ *      事件不冒泡、CSS 也够不着，没有任何办法禁掉。唯一出路是不用 showPicker()。
+ *
+ * 形态按用户描述：右上角 ↑（上一月）/ ↓（下一月），点顶部「2026年12月」展开年月总览，
+ * 底部保留「清除 / 今天」。面板内滚轮一律 preventDefault（既不翻月也不滚页面）。
+ * 选完只写 `input.value`（yyyy-mm-dd 不变）+ 派发 input/change，所有既有保存逻辑不用动。
+ * ========================================================================== */
+
+/* ① 兜底：任何 input[type=date] 上的滚轮都不许改值。
+ * 用 capture 阶段，连没走过 bindDatePlaceholder 的日期框也覆盖。 */
+document.addEventListener("wheel", function (e) {
+  const t = e.target;
+  if (t && t.matches && t.matches('input[type="date"]')) {
+    e.preventDefault();
+  }
+}, { passive: false, capture: true });
+
+let _dtpEl = null;
+let _dtpInp = null;
+
+function _dtpClose() {
+  if (_dtpEl) { try { _dtpEl.remove(); } catch (e) {} }
+  _dtpEl = null;
+  _dtpInp = null;
+  document.removeEventListener("mousedown", _dtpOutside, true);
+  document.removeEventListener("keydown", _dtpKey, true);
+  window.removeEventListener("resize", _dtpClose);
+  window.removeEventListener("scroll", _dtpClose, true);
+}
+
+function _dtpOutside(e) {
+  if (_dtpEl && !_dtpEl.contains(e.target)) _dtpClose();
+}
+
+function _dtpKey(e) {
+  if (e.key === "Escape") { e.stopPropagation(); _dtpClose(); }
+}
+
+function _dtpISO(y, m, d) {                 // m: 1-12
+  const p2 = n => (n < 10 ? "0" + n : "" + n);
+  return y + "-" + p2(m) + "-" + p2(d);
+}
+
+function openDatePanel(inp, face, sync) {
+  if (_dtpInp === inp && _dtpEl) { _dtpClose(); return; }   // 再点一次＝收起
+  _dtpClose();
+
+  const today = new Date();
+  let by = today.getFullYear(), bm = today.getMonth(), bd = today.getDate();
+  const raw = String(inp.value || "").slice(0, 10);
+  const mt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (mt) {
+    const y = +mt[1], m = +mt[2], d = +mt[3];
+    const probe = new Date(y, m - 1, d);      // 校验 2026-02-31 这类非法日期
+    if (!isNaN(probe.getTime()) && probe.getMonth() === m - 1) { by = y; bm = m - 1; bd = d; }
+  }
+
+  const view = { y: by, m: bm };              // m: 0-11
+  let mode = "day";
+
+  const el = document.createElement("div");
+  el.className = "dt-panel";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "选择日期");
+  el.addEventListener("wheel", function (e) {   // 面板内滚轮：什么也不做
+    e.preventDefault();
+    e.stopPropagation();
+  }, { passive: false });
+  el.addEventListener("mousedown", e => e.stopPropagation());
+  el.addEventListener("click", e => e.stopPropagation());
+
+  function commit(y, m, d) {                  // m: 1-12
+    inp.value = _dtpISO(y, m, d);
+    try { sync(); } catch (e) {}
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+    _dtpClose();
+  }
+
+  function head() {
+    const label = (mode === "day")
+      ? (view.y + "年" + (view.m + 1) + "月")
+      : (view.y + "年");
+    return '<div class="dtp-head">'
+      + '<button type="button" class="dtp-title" data-dtp="title">' + label + '</button>'
+      + '<span class="dtp-nav">'
+      + '<button type="button" data-dtp="prev" aria-label="上一月" title="上一月">↑</button>'
+      + '<button type="button" data-dtp="next" aria-label="下一月" title="下一月">↓</button>'
+      + '</span></div>';
+  }
+
+  function dayGrid() {
+    const startDow = new Date(view.y, view.m, 1).getDay();      // 0=周日
+    const dim = new Date(view.y, view.m + 1, 0).getDate();
+    const prevDim = new Date(view.y, view.m, 0).getDate();
+    const sel = String(inp.value || "").slice(0, 10);
+    const tISO = _dtpISO(today.getFullYear(), today.getMonth() + 1, today.getDate());
+    let cells = "";
+    for (let i = 0; i < 42; i++) {
+      const off = i - startDow;
+      let y = view.y, m = view.m + 1, d, out = false;
+      if (off < 0) {
+        d = prevDim + off + 1; m = view.m; if (m < 1) { m = 12; y--; } out = true;
+      } else if (off >= dim) {
+        d = off - dim + 1; m = view.m + 2; if (m > 12) { m = 1; y++; } out = true;
+      } else {
+        d = off + 1;
+      }
+      const iso = _dtpISO(y, m, d);
+      const cls = ["dtp-d", out ? "out" : "", iso === sel ? "sel" : "",
+                   iso === tISO ? "today" : ""].filter(Boolean).join(" ");
+      cells += '<button type="button" class="' + cls + '" data-dtp="d" data-iso="' + iso + '">' + d + '</button>';
+    }
+    return '<div class="dtp-week"><span>日</span><span>一</span><span>二</span><span>三</span>'
+      + '<span>四</span><span>五</span><span>六</span></div>'
+      + '<div class="dtp-grid">' + cells + '</div>';
+  }
+
+  function monthGrid() {
+    let html = "";
+    for (let i = 1; i <= 12; i++) {
+      html += '<button type="button" class="' + (i === view.m + 1 ? "sel" : "")
+        + '" data-dtp="m" data-m="' + i + '">' + i + ' 月</button>';
+    }
+    return '<div class="dtp-months">' + html + '</div>';
+  }
+
+  function foot() {
+    return '<div class="dtp-foot">'
+      + '<button type="button" data-dtp="clear">清除</button>'
+      + '<button type="button" data-dtp="today">今天</button>'
+      + '</div>';
+  }
+
+  function place() {
+    const r = face.getBoundingClientRect();
+    const w = el.offsetWidth || 276;
+    const h = el.offsetHeight || 330;
+    let left = r.left;
+    let top = r.bottom + 6;
+    if (left + w > window.innerWidth - 8) left = Math.max(8, window.innerWidth - w - 8);
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+    el.style.left = Math.round(left) + "px";
+    el.style.top = Math.round(top) + "px";
+  }
+
+  function render() {
+    if (!inp.isConnected) { _dtpClose(); return; }
+    el.innerHTML = head() + (mode === "day" ? dayGrid() + foot() : monthGrid());
+    place();
+  }
+
+  el.addEventListener("click", function (e) {
+    const b = e.target.closest ? e.target.closest("[data-dtp]") : null;
+    if (!b) return;
+    const act = b.dataset.dtp;
+    if (act === "prev" || act === "next") {
+      const step = act === "prev" ? -1 : 1;
+      if (mode === "day") {
+        view.m += step;
+        if (view.m < 0) { view.m = 11; view.y--; }
+        if (view.m > 11) { view.m = 0; view.y++; }
+      } else {
+        view.y += step;
+      }
+      render();
+    } else if (act === "title") {
+      mode = (mode === "day") ? "month" : "day";
+      render();
+    } else if (act === "d") {
+      const p = String(b.dataset.iso || "").split("-").map(Number);
+      if (p.length === 3) commit(p[0], p[1], p[2]);
+    } else if (act === "m") {
+      view.m = Number(b.dataset.m) - 1;
+      mode = "day";
+      render();
+    } else if (act === "clear") {
+      inp.value = "";
+      try { sync(); } catch (err) {}
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+      _dtpClose();
+    } else if (act === "today") {
+      commit(today.getFullYear(), today.getMonth() + 1, today.getDate());
+    }
+  });
+
+  document.body.appendChild(el);
+  render();
+  _dtpEl = el;
+  _dtpInp = inp;
+  /* 延后一拍再挂“点外面关闭”：否则本次 face.click 冒泡到 document 会当场把自己关掉 */
+  setTimeout(function () {
+    if (!_dtpEl) return;
+    document.addEventListener("mousedown", _dtpOutside, true);
+    document.addEventListener("keydown", _dtpKey, true);
+    window.addEventListener("resize", _dtpClose);
+    window.addEventListener("scroll", _dtpClose, true);
+  }, 0);
+}
+
 function bindDatePlaceholder(root) {
   const scope = root || document;
   scope.querySelectorAll('input[type="date"]').forEach(function (inp) {
@@ -5189,10 +5396,9 @@ function bindDatePlaceholder(root) {
 
     face.addEventListener("click", function () {
       if (inp.disabled) return;
-      if (typeof inp.showPicker === "function") {
-        try { inp.showPicker(); return; } catch (e) { /* 落到 focus 兜底 */ }
-      }
-      inp.focus();
+      // 2026-12-02：不再调 showPicker() —— 原生面板里滚轮会翻月份且拦不住（浏览器 UI），
+      // 改为自绘面板 openDatePanel()，滚轮在面板内一律 preventDefault。
+      openDatePanel(inp, face, sync);
     });
     // 清空：不再放「×」按钮（2026-12-01 图2），改成聚焦日期按钮时按 Backspace/Delete
     face.addEventListener("keydown", function (e) {
