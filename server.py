@@ -67,6 +67,7 @@ CFG_FILE = RUNTIME / "config.json"
 # 动作备注附件落盘根目录：附件/<合同编号>/<原文件名>（2026-10-19 新增，用户口径「存项目附件目录（按合同）」）
 ATTACH_DIR = ROOT / "附件"
 import attach_store          # noqa: E402  附件存储（COS / 本地，按环境变量自动选择）
+import access_log as ACL     # noqa: E402  访问日志 / 吞掉的异常（2026-12-02，见 core/access_log.py）
 ATTACH_MAX_BYTES = 64 * 1024 * 1024      # 单个附件上限 64MB（2026-10-19 用户口径：由 32MB 提到 64MB）
 
 # 我方信息（文书工作台那一行：公司全称 / 联系人 / 电话）
@@ -323,8 +324,8 @@ def _chat_ledger_stats(led, cfg, today: date) -> str:
         m_od, _, _, _ = _scan(led_m)
         pool_line = (f"- {_pool_label('ledger')}：{l_n} 份（逾期 {od_cnt - m_od} 份）\n"
                      f"- {_pool_label('main')}：{m_n} 份（逾期 {m_od} 份）\n")
-    except Exception:
-        pass
+    except Exception as e:
+        ACL.exc("_chat_ledger_stats", e)
 
     # 逾期 TOP5（用户常问「列出逾期合同 / 金额最高的是哪几份」；
     # 全量 71 行太长，只给前 5，并明确告诉它完整清单在台账页）
@@ -347,8 +348,8 @@ def _chat_ledger_stats(led, cfg, today: date) -> str:
             _amt_sum += Decimal(str(_b.get("amount") or "0"))
             _paid_sum += Decimal(str(_b.get("paid_amount") or "0"))
             _unpaid_sum += Decimal(str(_b.get("unpaid") or "0"))
-        except Exception:
-            pass
+        except Exception as e:
+            ACL.exc("_chat_ledger_stats", e)
 
     # —— 逾期分档 + 分片区（2026-11-25）——
     # 起因：问「逾期 300 天以上的项目有哪些」，模型答「共 14 份」，实际 **24 行**。
@@ -448,8 +449,8 @@ def _chat_ledger_stats(led, cfg, today: date) -> str:
             if _t and _t not in ("固定", "暂定"):
                 _row += "｜金额原文：" + _t[:20].replace("\n", " ")
             _rows.append(_row)
-        except Exception:
-            pass
+        except Exception as e:
+            ACL.exc("_chat_ledger_stats", e)
     _proj_block = ""
     if _rows:
         _proj_block = (f"\n【你的项目清单（共 {_n_all} 条，均在你可见范围内；{_scope_note}；"
@@ -496,8 +497,8 @@ def load_cfg() -> dict:
                     cfg[k].update(v)
                 else:
                     cfg[k] = v
-        except Exception:
-            pass
+        except Exception as e:
+            ACL.exc("load_cfg", e)
     # 环境变量兜底
     if not cfg["deepseek"]["api_key"] and os.environ.get("DEEPSEEK_API_KEY"):
         cfg["deepseek"]["api_key"] = os.environ["DEEPSEEK_API_KEY"]
@@ -612,8 +613,8 @@ def _ds_http_error_text(status: int, raw: str, endpoint: str, base: str) -> str:
         err = (json.loads(raw).get("error") or {})
         code = str(err.get("code") or "")
         msg = str(err.get("message_zh") or err.get("message") or "")
-    except Exception:
-        pass
+    except Exception as e:
+        ACL.exc("_ds_http_error_text", e)
 
     # 腾讯云 TokenHub / 通用 OpenAI 兼容网关的错误码
     if status == 401 and code == "401002":
@@ -692,8 +693,8 @@ def _ds_post(payload: dict, key: str, endpoint: str, base: str) -> dict:
         raw = ""
         try:
             raw = e.read().decode("utf-8", errors="replace")
-        except Exception:
-            pass
+        except Exception as e:
+            ACL.exc("_ds_post", e)
         return {"ok": False, "status": e.code,
                 "error": _ds_http_error_text(e.code, raw, endpoint, base)}
     except Exception as e:
@@ -878,8 +879,8 @@ def wb_chat(messages: list[dict], *, max_tokens: int | None = None, probe: bool 
         body = ""
         try:
             body = e.read().decode("utf-8", errors="replace")[:200]
-        except Exception:
-            pass
+        except Exception as e:
+            ACL.exc("wb_chat", e)
         return {"ok": False, "error": f"HTTP {e.code} {body}"}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -888,8 +889,8 @@ def wb_chat(messages: list[dict], *, max_tokens: int | None = None, probe: bool 
     try:
         content = THINK_RE.sub("", (data.get("choices") or [{}])[0]
                                .get("message", {}).get("content", "")).strip()
-    except Exception:
-        pass
+    except Exception as e:
+        ACL.exc("wb_chat", e)
     if not content:
         content = str(data.get("content") or data.get("reply") or "").strip()
     content = _strip_tool_leak(content)      # 2026-10-23：同上，WorkBuddy 通道也要兜底
@@ -966,8 +967,8 @@ def audit_log(task_kind: str, provider: str, result: dict, *, reason: str) -> No
         p.parent.mkdir(exist_ok=True)
         with p.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    except Exception:
-        pass
+    except Exception as e:
+        ACL.exc("audit_log", e)
 
 
 # ================================================================ 业务计算
@@ -1095,8 +1096,8 @@ def _extra_with_computed(c, nodes, unpaid=None) -> dict:
             if d:
                 try:
                     dates.append(d.isoformat()[:10])
-                except Exception:
-                    pass
+                except Exception as e:
+                    ACL.exc("_extra_with_computed", e)
         if dates:
             extra[key] = max(dates)
 
@@ -1299,8 +1300,8 @@ def _overdue_status(c, nodes, unpaid: Decimal, base: Decimal, today):
                 return ("逾期预警",
                         f"{gh}，进度款逾期（未付 {unpaid:.2f}，未满两年）",
                         (today - acc).days)
-            except Exception:
-                pass
+            except Exception as e:
+                ACL.exc("_overdue_status", e)
         return ("逾期预警",
                 f"{gh}，进度款逾期（未付 {unpaid:.2f}，无竣工报告、天数不详）", None)
 
@@ -1314,8 +1315,8 @@ def _overdue_status(c, nodes, unpaid: Decimal, base: Decimal, today):
                 return ("逾期预警",
                         f"已完结但仍余 {unpaid:.2f}（竣工未满两年）",
                         (today - acc).days)
-            except Exception:
-                pass
+            except Exception as e:
+                ACL.exc("_overdue_status", e)
         return "逾期预警", f"已完结但仍余 {unpaid:.2f}（无竣工报告、天数不详）", None
 
     # ⑥ 正常履约
@@ -2994,8 +2995,8 @@ def _apply_paid_edit(plan: dict) -> dict:
     # 节点已收变了 → 该合同四列按节点重算（只这一份合同）
     try:
         _sync_contract_money(str(plan["cid"]), str(plan["pool"]), nid, new_paid, creg)
-    except Exception:
-        pass
+    except Exception as e:
+        ACL.exc("_apply_paid_edit", e)
     return {"ok": True, "node_id": nid, "paid": new_paid,
             "opening": f"{opening_new:.2f}", "real": f"{Decimal(str(plan['real'])):.2f}"}
 
@@ -3318,8 +3319,8 @@ def api_delete_receivable(data: dict) -> dict:
     try:
         _creg2 = _contract_ref_of(cid, data.get("ref"))
         _sync = _sync_contract_money(cid, pool, "", "", _creg2 or 0)
-    except Exception:
-        pass
+    except Exception as e:
+        ACL.exc("api_delete_receivable", e)
     return {"ok": True, "node_id": nid, "removed_paid": f"{paid:.2f}",
             "removed_payments": _pay_deleted,
             "had_attachment": bool(str(target.get("paid_attachment") or "").strip()),
@@ -11124,6 +11125,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code: int, body, ctype: str = "application/json; charset=utf-8",
               headers: dict | None = None):
+        # 2026-12-02：统一出口记访问日志 —— 与 leak_guard 同一个位置，接口不必各自埋点。
+        # 记的是**入参 code**；`_leak_check` 把 200 拦成 500 的情况也如实落盘。
+        _t0 = getattr(self, "_t_req", None) or time.perf_counter()
+        try:
+            return self._send_impl(code, body, ctype, headers)
+        finally:
+            ACL.access(self, code, _t0)
+
+    def _send_impl(self, code: int, body, ctype: str = "application/json; charset=utf-8",
+                   headers: dict | None = None):
         raw = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
         # 2026-11-19：GET 响应带 ETag，内容没变就回 304（不传正文）。
         # 前端刷新页面时能省掉重新下载几百 KB 的合同 JSON；数据一变哈希就变，自动失效。
@@ -11169,6 +11180,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _auth_boot(self) -> dict | None:
         """解析 Cookie → 校验会话 → 写入请求上下文（repo 靠它判断"你是谁"）。"""
+        self._t_req = time.perf_counter()      # 请求计时起点（_send 里算耗时，2026-12-02）
         try:
             _vis_cache.v = None          # 每个请求重算可见集合（防串身份/防陈旧）
             _alerts_cache.v = None       # 告警同理：跨请求复用会把 A 的告警给 B（越权）
