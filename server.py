@@ -8267,6 +8267,11 @@ _HEADER_ALIASES = {
                   "合同签订时间", "签订时间", "签约时间"],
     "delivery_date": ["delivery_date", "交付日期", "交付日"],
     "acceptance_date": ["acceptance_date", "验收合格日", "验收日期", "验收合格日期",
+                        # 2026-12-02：用户口语与源表实际写法是「竣工验收日」（不带"期"），
+                        # 表里原来只有「竣工验收日期/竣工验收时间/竣工验收报告时间」，
+                        # 差一个字就整列映射不上 → 验收日全空、逾期永远算不出来。
+                        # 与 2026-10-26「竣工报告时间」是同一个坑的另一个写法。
+                        "竣工验收日",
                         "竣工验收报告时间", "竣工验收日期", "竣工验收时间", "验收报告时间",
                         # 2026-10-26：源表实际写的是「竣工报告时间」（原文有换行），原来没这个词 →
                         # 被当动态列存进 x13，导致竣工验收日全空、逾期永远算不出来（实测 299 条全"未逾期"）
@@ -9817,6 +9822,222 @@ def _import_table(rows: list[list[str]], kind: str, source: str = "",
         return _import_table_locked(rows, kind, source, pool, lib, company_id, override)
 
 
+# ---------------------------------------------------------------- 导入：行级拆分（2026-12-02）
+# `_import_table_locked` 原来 529 行，一个函数里同时做「编号分配 / 金额解析 / 字段归一化 /
+# 节点构造」四件事，改任何一条口径都要在 500 行里找。这里按**关注点**拆成 4 个纯函数，
+# 主线只保留「读库 → 逐行 → 写盘」。
+#
+# 搬运原则（重要）：原语句**逐字搬**，只把闭包变量改成入参、`return` 带出结果；
+# 不顺手改口径、不顺手合并分支。所以 `git diff` 里被删掉的每一行，都能在新增行里
+# 找到同样的文本（缩进/变量名除外）。要核对等价性就比这两个集合，别靠"看着像"。
+
+def _imp_alloc_contract_cid(row: dict, db: list[dict], exist_ids: set,
+                            res: dict, i: int) -> tuple:
+    """给一行导入数据定合同编号。返回 (cid, raw_cid)。
+
+    源表带编号 → **原样用**（2026-11-12 死律「表什么样导入就什么样」），重复只计
+    `dup_ids`、不加后缀 —— 唯一性由自增主键 `id` 保证。源表没编号 → 按「序号」发；
+    序号不是数字就接**本池最大号 +1**（2026-11-28：编号只有一套纯数字模板）。
+    """
+    _raw_cid = ""                     # 2026-11-12：源表原编号，原样存、原样显示
+    if row.get("contract_id"):
+        _raw_cid = row["contract_id"]
+        cid = _raw_cid
+        # 2026-11-16 用户口径：编号重复是源表本来如此、系统原样接收，
+        # 属于正常情况，不再报（唯一性由自增主键 id 保证）。
+        if cid in exist_ids:
+            res["dup_ids"] = int(res.get("dup_ids") or 0) + 1
+    else:                                 # 无合同编号 → 按序号发纯数字编号（001、002…）
+        # 2026-11-28 用户口径：自动编号只有一套模板 = 第一个池那套（纯数字三位、无前缀），
+        # `main` 与企业自建池 `p3` 一律同一套 —— 原来的「main 走 num 体系、其它走 CY 体系」
+        # 两套前缀一起废掉。序号不是数字（空 / 「小计」/ 文字）→ 不再造 `CY-R{行号}`
+        # 兜底号（会和真编号混、还带前缀），直接接着**本池最大号 +1** 发一个纯数字号。
+        base = _make_cid(row.get("seq", ""))
+        if base:
+            cid = _alloc_cid(base, exist_ids)
+            if cid != base:
+                res["errors"].append(f"第{i}行：编号 {base} 已被其它项目占用 → 本项目改用 {cid}")
+        else:
+            cid = _next_cid([r.get("contract_id", "") for r in db]
+                            + [r.get("contract_no", "") for r in db])
+            if cid in exist_ids:              # 极端：与已占编号撞了再顺延
+                cid = _alloc_cid(cid, exist_ids)
+    return cid, _raw_cid
+
+
+def _imp_parse_amount(row: dict, col_units: dict, res: dict, i: int, cid: str) -> tuple:
+    """解析「合同金额」一格，返回 (amt, amt_raw)。
+
+    amt 为 None 表示**留空**（三种情况：源表写的是文字 / 负数 / 天文数字）。
+    `amt_raw` 是源表原文，进 `amount_raw` 列，界面照原样显示。
+    """
+    # 金额异常不再拦截：解析失败按 0 进入（2026-10-20 用户口径「异常也正常进入」）。
+    _amt_raw = ""                      # 金额格原文（文字时用它回填 amount_raw）
+    try:
+        amt = Decimal(_num_norm(row.get("amount"),
+                                col_units.get("amount", "")) or "0")
+    except Exception:
+        # 2026-10-23 修复：原来把异常对象塞进文案，用户看到的是
+        # 「金额格式错误（<class 'decimal.ConversionSyntax'>）」—— 完全看不懂。
+        # 改成回显源表里的原值，一眼能定位是哪一格写错了。
+        _bad_amt = str(row.get("amount", "") or "").strip()
+        # 2026-11-16 用户口径：金额格是文字（如「中标下浮率：25%」）时，
+        # 原文会存进「金额性质」列、界面与导出照原样显示 —— 数据没丢，不算异常，
+        # 不再逐条报错，只在导入结果里汇总一句（见 res["amount_text"]）。
+        res["amount_text"] = int(res.get("amount_text") or 0) + 1
+        # 2026-11-16 用户口径：**导入值与源表不符的必须提示**。
+        # 源表这格是文字，系统只能存 0.00 —— 数值变了，所以要报；
+        # 文案要说清"原文没丢、存在哪"，而不是只说"已按 0 导入"。
+        # 2026-11-17 用户口径：这类**不是错误、是"导入值与源表不一致"**，
+        # 单独放进 warns（前端黄色），错误（errors）仍是红色。
+        res["warns"].append(
+            f"第{i}行：{cid} 合同金额源表是文字「{_bad_amt}」，系统不计入金额"
+            f"（原文原样显示，不参与合计）")
+        # 2026-11-12 用户死律「表什么样导入就什么样」：原文不能丢。
+        if _bad_amt and not str(row.get("amount_type") or "").strip():
+            row["amount_type"] = _bad_amt
+        # 2026-11-21：原文进专用列 `amount_raw`，数值列留空（NULL）——
+        # 界面就会显示用户写的那串字（「待定」），而不是「¥0.00」冒充真实金额。
+        _amt_raw = _bad_amt
+        amt = None
+    # 2026-10-26：负数与超长**留空**，不写进台账。
+    # 口径：格式错（上一段）尚可按 0 兜底；但负数/天文数字是"值本身不可信"，
+    # 写 0 会把它变成真实金额参与对账，写原值会让合计与节点校验全崩 → 只能留空。
+    if amt is not None and amt < 0:
+        res["errors"].append(
+            f"第{i}行：{cid} 的合同金额为负数（{amt}），已留空，请回源表核对")
+        amt = None
+    elif amt is not None and abs(amt) > _AMOUNT_MAX_ABS:
+        res["errors"].append(
+            f"第{i}行：{cid} 的合同金额超出可表示范围（{amt}），已留空，请回源表核对")
+        amt = None
+    return amt, _amt_raw
+
+
+def _imp_normalize_contract_row(new_row: dict, res: dict, i: int, cid: str,
+                                col_units: dict) -> None:
+    """新合同行的「金额类 / 整数类 / 日期 / 回款率」四组列归一化（就地改 new_row）。
+
+    统一口径：解析不出来的**不拦人**，数值列留空、原文进 `*_raw` 列，界面照原样显示。
+    """
+    # 金额类 / 整数类新列做归一化（补 2 位小数 / 取整），异常留空不拦截。
+    for nc in _AMOUNT_NEW_COLS:
+        if new_row.get(nc):
+            try:
+                new_row[nc] = f"{Decimal(_num_norm(new_row[nc], col_units.get(nc, '')) or '0'):.2f}"
+            except Exception:
+                # 2026-11-17：与「合同金额」同口径 —— 源表是文字不是错误，是"导入值与源表不一致"；
+                # 原文并入「金额性质」列保住（原先只留空，原文丢失）。
+                # 原文只记一次：金额性质列若已含同一段文字（多数框架合同三列写的一样），不重复追加
+                _raw_txt = str(new_row.get(nc) or "").strip()
+                # 2026-11-20：原来用 `EDIT_COL_CN.get(nc, nc)` —— 那份是旧的手工映射，
+                # 新建字段不在里面，提示直接吐英文键（「的「amount_orig」源表是文字」），
+                # 用户看不懂。统一从 `_IMPORT_FIELDS` 取中文名（唯一真源）。
+                _cn = _import_cn("contracts", nc)
+                _cur_type = str(new_row.get("amount_type") or "").strip()
+                if _raw_txt and _raw_txt not in _cur_type:
+                    _note = f"{_cn}：{_raw_txt}"
+                    new_row["amount_type"] = (_cur_type + "；" + _note) if _cur_type else _note
+                res["warns"].append(
+                    f"第{i}行：{cid} 的「{_cn}」源表是文字「{_raw_txt}」，"
+                    f"系统留空（原文原样显示，不参与合计）")
+                # 2026-11-21：原文进对应的 *_raw 列，界面显示它、筛选能筛到它
+                new_row[nc + "_raw"] = _raw_txt
+                new_row[nc] = ""
+    for nc in _INT_NEW_COLS:
+        if new_row.get(nc):
+            try:
+                new_row[nc] = str(int(Decimal(_num_norm(new_row[nc], col_units.get(nc, '')) or "0")))
+            except Exception:
+                res["errors"].append(
+                    f"第{i}行：{cid} 的「{_import_cn('contracts', nc)}」格式错误，已留空")
+                # 2026-11-21：原文留一份，界面照原样显示（数值列留空，不参与计算）
+                new_row[nc + "_raw"] = str(new_row.get(nc) or "").strip()
+                new_row[nc] = ""
+    for f in _DATE_FIELDS:                    # 其余日期列做序列号容错 + 精度规范化
+        if f == "sign_date" or not new_row.get(f):
+            continue
+        raw_v = new_row[f]
+        new_row[f] = _date_norm(raw_v)
+        if not new_row[f]:
+            # 2026-11-20 用户口径：「别因为一格写了备注就报错」。
+            # 日期格写文字（「无开票」「暂未交至公司」）是源表常见写法，系统留空即可，
+            # 归到 warns（提示）而不是 errors（错误）—— 否则一次导入 20 条"错误"，
+            # 用户以为整张表有问题。真写错的日期同样能在这条提示里看到原值。
+            # 2026-11-21：原文进 *_raw，界面照原样显示（「待定」不再变成空白）。
+            new_row[f + "_raw"] = str(raw_v or "").strip()
+            res["warns"].append(
+                f"第{i}行：{cid} 的「{_DATE_FIELD_CN.get(f, f)}」"
+                f"源表写的是「{raw_v}」，系统留空（原样显示，不参与联动）")
+    # 回款率归一到小数（2026-10-26）：源表 `0.85` / `85%` / `85` 三种写法统一成 `0.85`，
+    # 与展示层 `v * 100` 同口径。原来原样存字符串 → 源表写 85 时页面显示 8500%。
+    for rc in _RATE_COLS:
+        if new_row.get(rc):
+            _rv, _rnote = _rate_norm(new_row[rc])
+            new_row[rc] = _rv
+            if _rnote:
+                res["errors"].append(
+                    f"第{i}行：{cid} 的「{EDIT_COL_CN.get(rc, rc)}」{_rnote}")
+
+
+def _imp_make_contract_node(row: dict, new_row: dict, cid: str, nid: str, amt,
+                            col_units: dict, today, res: dict, i: int,
+                            owner_index: int) -> dict:
+    """构造一行合同对应的「合同款」汇总节点。
+
+    已收**先写 0**，源表那个数放 `_opening` 交给主线走统一收款入口落成期初明细 ——
+    这样「节点已收 = 明细合计」是结构保证，不靠"记得同步"（2026-11-14）。
+    """
+    try:                                # 已收款列可能带「（决算退款xxx）」这类文本，不能崩整表
+        paid = Decimal(_num_norm(row.get("paid_amount"),
+                                 col_units.get("paid_amount", "")) or "0")
+    except Exception:
+        res["errors"].append(f"第{i}行：{cid} 已收款格式错误，按 0 导入")
+        paid = Decimal("0")
+    # 2026-10-26：**必须落应付日** —— 没有应付日就永远算不出逾期（用户实测"全是未逾期"）。
+    # 口径：竣工即应付 → 应付日 = 竣工验收日（acceptance_date）+ 付款期限天数（有则加）。
+    _due = ""
+    _acc = new_row.get("acceptance_date") or ""
+    if _acc:
+        _due = _acc
+        try:
+            _pt = int(str(new_row.get("pay_term_days") or "0").strip() or 0)
+        except Exception:
+            _pt = 0
+        if _pt:
+            from datetime import timedelta as _td
+            # 2026-11-19 修：原来写的是 PartialDate.parse(...) 与 .to_date()，
+            # 两个都不存在 —— 只要导入的数据带「约定付款期限」，
+            # 整个导入直接 500（实测：模板一贴就报 AttributeError）。
+            # 正确入口是模块级 parse_date()，返回 date（部分精度时是 PartialDate，也是 date 子类）。
+            from ledger import parse_date as _parse_date
+            _d = _parse_date(_acc)
+            if _d:
+                _due = (_d + _td(days=_pt)).isoformat()
+    # 已竣工 → 应付日=竣工日、无日期时按项目进度判到期，都在读取时由
+    # ledger.resolve_due_date / node_is_overdue 统一推导。
+    # 这里状态只按「节点自身应付日」算（导入时为空 → PARTIAL/NOT_DUE），
+    # 好让巡检引擎用进度判定把状态翻转成 OVERDUE 并生成待办告警。
+    return {"node_id": nid, "contract_id": cid, "desc": "合同款",
+            # 2026-11-13：记下本行挂在合同列表的哪个位置。合同写完后
+            # 按这个索引回填 contract_ref —— 否则同编号两条合同时，
+            # 节点只带编号、存储层退回"按编号取第一条"，两条合同的节点
+            # 会全挂到前一条上（实测 CY-QZ-2022-001：211 有 2 个节点、
+            # 251 有 0 个，且 1887910 = 809070 + 1078840）。
+            "_owner_idx": owner_index,
+            "source": "import",
+            "amount": (f"{amt:.2f}" if amt is not None else "0.00"),
+            "due_date": _due, "invoice_no": "",
+            "request_date": "",
+            "status": L.derive_node_status(None, amt, paid, today),
+            # 2026-11-14（用户口径「期初改成登记收款，放进统一接口」）：
+            # 节点已收**不再直接抄源表** —— 先写 0，源表那个数交给
+            # 下面的 `_record_opening_payments` 走统一收款入口落成期初明细，
+            # 再由明细算回 `paid_amount`。
+            "paid_amount": "0.00",
+            "_opening": f"{paid:.2f}"}
+
+
 def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
                          pool: str = "ledger", lib: str = "", company_id: str = "",
                          override: dict | None = None) -> dict:
@@ -9993,71 +10214,8 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             # 不再做「同名整行刷新 / 歧义跳过 / 编号已存在跳过」——重复导入就再建一条。
             if not row.get("counterparty") and "counterparty" in stds:
                 res["errors"].append(f"第{i}行：{pname[:20]} 甲方全称为空（源表有该列但本行未填），已留空导入")
-            _raw_cid = ""                     # 2026-11-12：源表原编号，原样存、原样显示
-            if row.get("contract_id"):
-                _raw_cid = row["contract_id"]
-                cid = _raw_cid
-                # 2026-11-12 用户死律「表什么样导入就什么样」：**编号重复就重复**，
-                # 不再加 -2 后缀。唯一性由自增主键 id 保证，前端/接口一律用 id 定位。
-                if cid in exist_ids:
-                    # 2026-11-16 用户口径：编号重复是源表本来如此、系统原样接收，
-                    # 属于正常情况，不再报（唯一性由自增主键 id 保证）。
-                    res["dup_ids"] = int(res.get("dup_ids") or 0) + 1
-            else:                                 # 无合同编号 → 按序号发纯数字编号（001、002…）
-                # 2026-11-28 用户口径：自动编号只有一套模板 = 第一个池那套（纯数字三位、无前缀），
-                # `main` 与企业自建池 `p3` 一律同一套 —— 原来的「main 走 num 体系、其它走 CY 体系」
-                # 两套前缀一起废掉。序号不是数字（空 / 「小计」/ 文字）→ 不再造 `CY-R{行号}`
-                # 兜底号（会和真编号混、还带前缀），直接接着**本池最大号 +1** 发一个纯数字号。
-                base = _make_cid(row.get("seq", ""))
-                if base:
-                    cid = _alloc_cid(base, exist_ids)
-                    if cid != base:
-                        res["errors"].append(f"第{i}行：编号 {base} 已被其它项目占用 → 本项目改用 {cid}")
-                else:
-                    cid = _next_cid([r.get("contract_id", "") for r in db]
-                                    + [r.get("contract_no", "") for r in db])
-                    if cid in exist_ids:              # 极端：与已占编号撞了再顺延
-                        cid = _alloc_cid(cid, exist_ids)
-            # 金额异常不再拦截：解析失败按 0 进入（2026-10-20 用户口径「异常也正常进入」）。
-            _amt_raw = ""                      # 金额格原文（文字时用它回填 amount_raw）
-            try:
-                amt = Decimal(_num_norm(row.get("amount"),
-                                        _col_units.get("amount", "")) or "0")
-            except Exception:
-                # 2026-10-23 修复：原来把异常对象塞进文案，用户看到的是
-                # 「金额格式错误（<class 'decimal.ConversionSyntax'>）」—— 完全看不懂。
-                # 改成回显源表里的原值，一眼能定位是哪一格写错了。
-                _bad_amt = str(row.get("amount", "") or "").strip()
-                # 2026-11-16 用户口径：金额格是文字（如「中标下浮率：25%」）时，
-                # 原文会存进「金额性质」列、界面与导出照原样显示 —— 数据没丢，不算异常，
-                # 不再逐条报错，只在导入结果里汇总一句（见 res["amount_text"]）。
-                res["amount_text"] = int(res.get("amount_text") or 0) + 1
-                # 2026-11-16 用户口径：**导入值与源表不符的必须提示**。
-                # 源表这格是文字，系统只能存 0.00 —— 数值变了，所以要报；
-                # 文案要说清"原文没丢、存在哪"，而不是只说"已按 0 导入"。
-                # 2026-11-17 用户口径：这类**不是错误、是"导入值与源表不一致"**，
-                # 单独放进 warns（前端黄色），错误（errors）仍是红色。
-                res["warns"].append(
-                    f"第{i}行：{cid} 合同金额源表是文字「{_bad_amt}」，系统不计入金额"
-                    f"（原文原样显示，不参与合计）")
-                # 2026-11-12 用户死律「表什么样导入就什么样」：原文不能丢。
-                if _bad_amt and not str(row.get("amount_type") or "").strip():
-                    row["amount_type"] = _bad_amt
-                # 2026-11-21：原文进专用列 `amount_raw`，数值列留空（NULL）——
-                # 界面就会显示用户写的那串字（「待定」），而不是「¥0.00」冒充真实金额。
-                _amt_raw = _bad_amt
-                amt = None
-            # 2026-10-26：负数与超长**留空**，不写进台账。
-            # 口径：格式错（上一段）尚可按 0 兜底；但负数/天文数字是"值本身不可信"，
-            # 写 0 会把它变成真实金额参与对账，写原值会让合计与节点校验全崩 → 只能留空。
-            if amt is not None and amt < 0:
-                res["errors"].append(
-                    f"第{i}行：{cid} 的合同金额为负数（{amt}），已留空，请回源表核对")
-                amt = None
-            elif amt is not None and abs(amt) > _AMOUNT_MAX_ABS:
-                res["errors"].append(
-                    f"第{i}行：{cid} 的合同金额超出可表示范围（{amt}），已留空，请回源表核对")
-                amt = None
+            cid, _raw_cid = _imp_alloc_contract_cid(row, db, exist_ids, res, i)
+            amt, _amt_raw = _imp_parse_amount(row, _col_units, res, i, cid)
             # 签订日期：按可得精度记录（完整→YYYY-MM-DD、到月→YYYY-MM、到年→YYYY）。
             # 源表写「无」/留空 → 留空且不提示；写了个非日期文本 → 留空并提示（不再拦截）。
             # 2026-11-21：这类文字按「提示」而不是「错误」算（与其余日期列同口径），
@@ -10084,64 +10242,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             new_row["sign_date"] = sign_s
             if sign_raw and not sign_s:
                 new_row["sign_date_raw"] = sign_raw
-            # 金额类 / 整数类新列做归一化（补 2 位小数 / 取整），异常留空不拦截。
-            for nc in _AMOUNT_NEW_COLS:
-                if new_row.get(nc):
-                    try:
-                        new_row[nc] = f"{Decimal(_num_norm(new_row[nc], _col_units.get(nc, '')) or '0'):.2f}"
-                    except Exception:
-                        # 2026-11-17：与「合同金额」同口径 —— 源表是文字不是错误，是"导入值与源表不一致"；
-                        # 原文并入「金额性质」列保住（原先只留空，原文丢失）。
-                        # 原文只记一次：金额性质列若已含同一段文字（多数框架合同三列写的一样），不重复追加
-                        _raw_txt = str(new_row.get(nc) or "").strip()
-                        # 2026-11-20：原来用 `EDIT_COL_CN.get(nc, nc)` —— 那份是旧的手工映射，
-                        # 新建字段不在里面，提示直接吐英文键（「的「amount_orig」源表是文字」），
-                        # 用户看不懂。统一从 `_IMPORT_FIELDS` 取中文名（唯一真源）。
-                        _cn = _import_cn("contracts", nc)
-                        _cur_type = str(new_row.get("amount_type") or "").strip()
-                        if _raw_txt and _raw_txt not in _cur_type:
-                            _note = f"{_cn}：{_raw_txt}"
-                            new_row["amount_type"] = (_cur_type + "；" + _note) if _cur_type else _note
-                        res["warns"].append(
-                            f"第{i}行：{cid} 的「{_cn}」源表是文字「{_raw_txt}」，"
-                            f"系统留空（原文原样显示，不参与合计）")
-                        # 2026-11-21：原文进对应的 *_raw 列，界面显示它、筛选能筛到它
-                        new_row[nc + "_raw"] = _raw_txt
-                        new_row[nc] = ""
-            for nc in _INT_NEW_COLS:
-                if new_row.get(nc):
-                    try:
-                        new_row[nc] = str(int(Decimal(_num_norm(new_row[nc], _col_units.get(nc, '')) or "0")))
-                    except Exception:
-                        res["errors"].append(
-                            f"第{i}行：{cid} 的「{_import_cn('contracts', nc)}」格式错误，已留空")
-                        # 2026-11-21：原文留一份，界面照原样显示（数值列留空，不参与计算）
-                        new_row[nc + "_raw"] = str(new_row.get(nc) or "").strip()
-                        new_row[nc] = ""
-            for f in _DATE_FIELDS:                    # 其余日期列做序列号容错 + 精度规范化
-                if f == "sign_date" or not new_row.get(f):
-                    continue
-                raw_v = new_row[f]
-                new_row[f] = _date_norm(raw_v)
-                if not new_row[f]:
-                    # 2026-11-20 用户口径：「别因为一格写了备注就报错」。
-                    # 日期格写文字（「无开票」「暂未交至公司」）是源表常见写法，系统留空即可，
-                    # 归到 warns（提示）而不是 errors（错误）—— 否则一次导入 20 条"错误"，
-                    # 用户以为整张表有问题。真写错的日期同样能在这条提示里看到原值。
-                    # 2026-11-21：原文进 *_raw，界面照原样显示（「待定」不再变成空白）。
-                    new_row[f + "_raw"] = str(raw_v or "").strip()
-                    res["warns"].append(
-                        f"第{i}行：{cid} 的「{_DATE_FIELD_CN.get(f, f)}」"
-                        f"源表写的是「{raw_v}」，系统留空（原样显示，不参与联动）")
-            # 回款率归一到小数（2026-10-26）：源表 `0.85` / `85%` / `85` 三种写法统一成 `0.85`，
-            # 与展示层 `v * 100` 同口径。原来原样存字符串 → 源表写 85 时页面显示 8500%。
-            for rc in _RATE_COLS:
-                if new_row.get(rc):
-                    _rv, _rnote = _rate_norm(new_row[rc])
-                    new_row[rc] = _rv
-                    if _rnote:
-                        res["errors"].append(
-                            f"第{i}行：{cid} 的「{EDIT_COL_CN.get(rc, rc)}」{_rnote}")
+            _imp_normalize_contract_row(new_row, res, i, cid, _col_units)
             # 空列补默认值（setdefault 对已存在的空串无效，须显式回填）
             new_row["cp_type"] = new_row["cp_type"] or "ORGAN"
             new_row["dispute_clause"] = new_row["dispute_clause"] or "LITIGATION"
@@ -10157,55 +10258,9 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
                 # 保证全局可辨（旧逻辑在这里顺延成 -02，纯属按全局判重导致的假冲突）。
                 nid = f"{cid}-01"
                 if nid not in exist_node_ids:
-                    try:                                # 已收款列可能带「（决算退款xxx）」这类文本，不能崩整表
-                        paid = Decimal(_num_norm(row.get("paid_amount"),
-                                                 _col_units.get("paid_amount", "")) or "0")
-                    except Exception:
-                        res["errors"].append(f"第{i}行：{cid} 已收款格式错误，按 0 导入")
-                        paid = Decimal("0")
-                    # 2026-10-26：**必须落应付日** —— 没有应付日就永远算不出逾期（用户实测"全是未逾期"）。
-                    # 口径：竣工即应付 → 应付日 = 竣工验收日（acceptance_date）+ 付款期限天数（有则加）。
-                    _due = ""
-                    _acc = new_row.get("acceptance_date") or ""
-                    if _acc:
-                        _due = _acc
-                        try:
-                            _pt = int(str(new_row.get("pay_term_days") or "0").strip() or 0)
-                        except Exception:
-                            _pt = 0
-                        if _pt:
-                            from datetime import timedelta as _td
-                            # 2026-11-19 修：原来写的是 PartialDate.parse(...) 与 .to_date()，
-                            # 两个都不存在 —— 只要导入的数据带「约定付款期限」，
-                            # 整个导入直接 500（实测：模板一贴就报 AttributeError）。
-                            # 正确入口是模块级 parse_date()，返回 date（部分精度时是 PartialDate，也是 date 子类）。
-                            from ledger import parse_date as _parse_date
-                            _d = _parse_date(_acc)
-                            if _d:
-                                _due = (_d + _td(days=_pt)).isoformat()
-                    # 已竣工 → 应付日=竣工日、无日期时按项目进度判到期，都在读取时由
-                    # ledger.resolve_due_date / node_is_overdue 统一推导。
-                    # 这里状态只按「节点自身应付日」算（导入时为空 → PARTIAL/NOT_DUE），
-                    # 好让巡检引擎用进度判定把状态翻转成 OVERDUE 并生成待办告警。
-                    nodes.append({"node_id": nid, "contract_id": cid, "desc": "合同款",
-                                  # 2026-11-13：记下本行挂在合同列表的哪个位置。合同写完后
-                                  # 按这个索引回填 contract_ref —— 否则同编号两条合同时，
-                                  # 节点只带编号、存储层退回"按编号取第一条"，两条合同的节点
-                                  # 会全挂到前一条上（实测 CY-QZ-2022-001：211 有 2 个节点、
-                                  # 251 有 0 个，且 1887910 = 809070 + 1078840）。
-                                  "_owner_idx": len(db) - 1,
-                                  "source": "import",
-                                  "amount": (f"{amt:.2f}" if amt is not None else "0.00"),
-                                  "due_date": _due, "invoice_no": "",
-                                  "request_date": "",
-                                  "status": L.derive_node_status(None, amt, paid, today),
-                                  # 2026-11-14（用户口径「期初改成登记收款，放进统一接口」）：
-                                  # 节点已收**不再直接抄源表** —— 先写 0，源表那个数交给
-                                  # 下面的 `_record_opening_payments` 走统一收款入口落成期初明细，
-                                  # 再由明细算回 `paid_amount`。
-                                  # 这样「节点已收 = 明细合计」是**结构保证**，不靠"记得同步"。
-                                  "paid_amount": "0.00",
-                                  "_opening": f"{paid:.2f}"})
+                    nodes.append(_imp_make_contract_node(
+                        row, new_row, cid, nid, amt, _col_units, today, res, i,
+                        len(db) - 1))
                     exist_node_ids.add(nid)
                     nodes_added += 1
         repo.write_csv(path, write_header, db)
