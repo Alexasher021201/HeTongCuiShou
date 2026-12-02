@@ -41,7 +41,7 @@ htcs.szjzsz.com.cn.key
 sudo mkdir -p /opt/jzsz-web-2.0/ssl/htcc
 # 从你电脑上传
 scp htcs.szjzsz.com.cn_bundle.crt htcs.szjzsz.com.cn.key \
-    wangkaiyu@111.230.142.30:/tmp/
+    weiqianxiang@111.230.142.30:/tmp/
 # 在服务器上移动并收紧权限
 sudo mv /tmp/htcs.szjzsz.com.cn_bundle.crt /tmp/htcs.szjzsz.com.cn.key /opt/jzsz-web-2.0/ssl/htcc/
 sudo chmod 600 /opt/jzsz-web-2.0/ssl/htcc/*.key

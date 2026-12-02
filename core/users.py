@@ -113,7 +113,9 @@ def save_users(rows: list[dict], ledger_dir: Path | str | None = None) -> None:
 BUILTIN_ADMIN = {
     "account": "superadmin",
     "password": os.environ.get("HTCS_ADMIN_PASSWORD", "CDkAW93vLjTwbQUTDR"),
-    "name": "王凯煜",
+    # 2026-12-02：王凯煜已离职，换魏千翔（weiqianxiang）。
+    # 这个 name 只是**新建账号时的默认显示名**，不影响库里已存在的账号。
+    "name": "魏千翔",
 }
 
 
