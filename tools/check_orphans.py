@@ -5,8 +5,8 @@
 这个脚本每周跑一次，列出「桶里有、库里没有」的文件，人工去控制台删。
 
 用法：
-    python scripts/check_orphans.py            # 列出孤儿文件
-    python scripts/check_orphans.py --csv out.csv   # 同时导出 CSV 清单
+    python tools/check_orphans.py            # 列出孤儿文件
+    python tools/check_orphans.py --csv out.csv   # 同时导出 CSV 清单
 
 判据：COX 对象键 `<PREFIX>/<合同>/<文件>` ←→ 数据库里
       · actions.attachment
@@ -20,11 +20,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "core"))
 
 import attach_store as A  # noqa: E402
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def db_attachments() -> set[str]:

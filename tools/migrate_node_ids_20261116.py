@@ -15,8 +15,8 @@
   3. 动作记录 node_id 同上
 
 用法：
-    python scripts/migrate_node_ids_20261116.py           # 只看将改什么
-    python scripts/migrate_node_ids_20261116.py --apply   # 真的改
+    python tools/migrate_node_ids_20261116.py           # 只看将改什么
+    python tools/migrate_node_ids_20261116.py --apply   # 真的改
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "core"))
 
 import repo  # noqa: E402
 import repo_db  # noqa: E402

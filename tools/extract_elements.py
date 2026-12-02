@@ -18,7 +18,7 @@ import zipfile
 from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
 from ledger import (CONTRACT_COLS, LEDGER_DIR, ledger_write_lock,  # noqa: E402
                     merge_ledger_header, write_csv_atomic)
 

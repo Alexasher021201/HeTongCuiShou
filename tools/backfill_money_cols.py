@@ -14,8 +14,8 @@
   · 基数为 0/空 → 该列留空（不编造）
 
 用法：
-    python scripts/backfill_money_cols.py            # 预览
-    python scripts/backfill_money_cols.py --apply    # 写库
+    python tools/backfill_money_cols.py            # 预览
+    python tools/backfill_money_cols.py --apply    # 写库
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "core"))
 
 import repo  # noqa: E402
 import repo_db  # noqa: E402

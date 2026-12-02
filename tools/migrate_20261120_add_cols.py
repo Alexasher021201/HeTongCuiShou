@@ -13,9 +13,9 @@
    建它是为了能按原合同额排序与对账。
 
 用法：
-    python scripts/migrate_20261120_add_cols.py                 # dry-run，只打印
-    python scripts/migrate_20261120_add_cols.py --yes           # 执行（默认库 htcs）
-    python scripts/migrate_20261120_add_cols.py --yes --db htcs_t
+    python tools/migrate_20261120_add_cols.py                 # dry-run，只打印
+    python tools/migrate_20261120_add_cols.py --yes           # 执行（默认库 htcs）
+    python tools/migrate_20261120_add_cols.py --yes --db htcs_t
 
 幂等：逐列查 information_schema，已存在就跳过，不重复 ADD；不动任何数据。
 """

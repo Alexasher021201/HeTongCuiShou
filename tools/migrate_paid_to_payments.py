@@ -9,8 +9,8 @@ node.paid_amount、明细表是空的。若不做结转，下一次「确认收�
 金额＝原 paid_amount，日期＝今天，备注写明来源。转完 paid_amount 不变。
 
 用法：
-    python scripts/migrate_paid_to_payments.py           # dry-run
-    python scripts/migrate_paid_to_payments.py --yes     # 执行
+    python tools/migrate_paid_to_payments.py           # dry-run
+    python tools/migrate_paid_to_payments.py --yes     # 执行
 """
 import os
 import re

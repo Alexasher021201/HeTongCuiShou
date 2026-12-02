@@ -94,7 +94,7 @@ for i in $(seq 1 30); do
     echo
     echo "  ⚠ 从旧版本升级（库里已有数据）时，先跑一次表头字典迁移，否则驾驶舱的"
     echo "    「项目进度 / 项目类型」和登记卡栏位会全空（2026-11-14 起表结构变了）："
-    echo "      docker exec htcs-app python scripts/migrate_header_map.py --apply"
+    echo "      docker exec htcs-app python tools/migrate_header_map.py --apply"
     echo
     warn "只绑了 127.0.0.1:8771，公网请走 Caddy（见 反代配置.txt）"
     exit 0

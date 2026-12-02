@@ -234,7 +234,7 @@ function statuteText(v) {
   return n < 0 ? `已过 ${Math.abs(n)} 天` : `${n} 天`;
 }
 
-// 项目现实进度 → 收款语义色标（与 scripts/ledger.py 的 classify_progress 一一对应）：
+// 项目现实进度 → 收款语义色标（与 core/ledger.py 的 classify_progress 一一对应）：
 //   在建/进行中=绿 · 待验收=黄 · 已完工/已完工待决算=红 · 已竣工=红(应付) · 已结清=灰
 // 服务端已回传 progress / progress_label / progress_color，前端只做展示。
 function progTag(c) {
@@ -246,7 +246,7 @@ function progTag(c) {
 }
 
 /* 进度**原文**（催收队列快照里没带服务端枚举，只有财务报告原样字符串）→ 色标。
-   ⚠️ 判定顺序必须与 scripts/ledger.py::classify_progress 逐条一致，
+   ⚠️ 判定顺序必须与 core/ledger.py::classify_progress 逐条一致，
    否则同一个「已完工有竣工报告」在两处会显示成两种颜色。只影响展示，不参与任何判定。
    2026-11-13 配色方案 A：红色只留给「逾期状态」列 —— 在建绿 / 待验收蓝 / 已完工·已竣工橙 / 已结清灰。 */
 function progColorOf(s) {
@@ -352,7 +352,7 @@ async function api(path, body, fresh) {
 }
 
 /* 防重复提交（2026-10-15 全量自检加固）：
- * 服务端的台账写路径已经「加锁 + 原子落盘」（见 scripts/ledger.py 顶部说明），
+ * 服务端的台账写路径已经「加锁 + 原子落盘」（见 core/ledger.py 顶部说明），
  * 这里再挡一层 —— 同一个接口上的写请求在客户端串行化，双击「一键导入 / 登记 / 追加」
  * 不会同时打出两个并发写；不同接口之间互不排队（例如「立即巡检」跑着时仍可登记，
  * 由服务端锁保证串行正确）。GET 完全不受影响。 */
@@ -1558,7 +1558,7 @@ const actionCn = (t) => ACTION_TYPE_CN[t] || (t || "—");
 /* ---------------- 催收队列（作战台首屏） ----------------
  * 数据源 /api/collection_queue：财务报告「项目收款分析（主表）.xlsx」的只读快照。
  * 15 列里有 6 列台账算不出来（项目类型/晨越合同金额/回款率（实际）/开票笔数/所属片区…），
- * 见 scripts/collection_queue.py。这里只渲染，不做任何逾期/时效判定、不写台账。
+ * 见 core/collection_queue.py。这里只渲染，不做任何逾期/时效判定、不写台账。
  *
  * 逐列筛选（2026-10-15 用户需求）：把源表 Excel 的「自动筛选（A4:R245）」搬到页面上 ——
  *   ① 每列表头都有 ▾，点开即该列的筛选面板；
@@ -3028,10 +3028,10 @@ $("#ac-submit").addEventListener("click", async () => {
 });
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 
-/* 账龄里「算不出天数」那一桶的桶名 —— 与 scripts/compute.py 的 AGING_UNKNOWN 必须一致
+/* 账龄里「算不出天数」那一桶的桶名 —— 与 core/compute.py 的 AGING_UNKNOWN 必须一致
  * （那边是唯一真源；这里只为读 d.aging 时取这一桶用，改一处要同时改两处）。 */
 const AGING_UNKNOWN_KEY = "逾期·天数不详";
-/* 账龄桶顺序（2026-10-19 第三十三轮）：与 scripts/compute.py 的 AGING_ORDER 逐字一致（真源在那边）。
+/* 账龄桶顺序（2026-10-19 第三十三轮）：与 core/compute.py 的 AGING_ORDER 逐字一致（真源在那边）。
  * ⚠️ 为什么前端要自己存一份：后端只回**有数据的桶**（`{k: v for k in AGING_ORDER if k in ...}`），
  *    于是没有数据的档在**没有数据时整根柱子消失**，用户会以为平台没有这一栏。
  *    这里固定画满 4 档、缺的补 0 —— 是真"0"不是占位，一眼可核查，且金额合计不变。

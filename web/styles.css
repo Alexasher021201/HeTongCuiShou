@@ -1551,7 +1551,7 @@ label.f .tag { margin: 0 0 0 6px; padding: 1px 8px; vertical-align: 1px; }
 .unpaid-badge.overdue { background:#fee2e2; color:#b91c1c; border-color:#fecaca; }
 .unpaid-badge.owing   { background:#fef3c7; color:#92400e; border-color:#fde68a; }
 .unpaid-badge.paid    { background:#dcfce7; color:#15803d; border-color:#bbf7d0; }
-/* 项目现实进度色标（与 scripts/ledger.py 的 classify_progress 对应）：
+/* 项目现实进度色标（与 core/ledger.py 的 classify_progress 对应）：
    在建/进行中=绿 · 待验收=蓝 · 已完工/已完工待决算=橙 · 已竣工=橙(应付) · 已结清=灰。
    2026-11-13 配色方案 A：红色只留给「逾期状态」列，进度列不再用红
    （原来 completed/finished 是红，一屏全红且与逾期列撞色，读者分不清状态与风险）。 */

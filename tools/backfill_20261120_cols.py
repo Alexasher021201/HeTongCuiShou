@@ -17,9 +17,9 @@
   · 省市区：原样。
 
 用法：
-    python scripts/backfill_20261120_cols.py                 # dry-run
-    python scripts/backfill_20261120_cols.py --yes           # 执行
-    python scripts/backfill_20261120_cols.py --db htcs_t --root
+    python tools/backfill_20261120_cols.py                 # dry-run
+    python tools/backfill_20261120_cols.py --yes           # 执行
+    python tools/backfill_20261120_cols.py --db htcs_t --root
 """
 import os
 import re

@@ -2,8 +2,8 @@
 """把本地 `附件/` 里的历史 PDF 迁到 COS（2026-10-30）
 
 用法：
-    python scripts/migrate_attach_to_cos.py            # 只看要传什么（不传）
-    python scripts/migrate_attach_to_cos.py --apply    # 真的传
+    python tools/migrate_attach_to_cos.py            # 只看要传什么（不传）
+    python tools/migrate_attach_to_cos.py --apply    # 真的传
 
 规则：
   · 本地 `附件/<合同>/<文件>.pdf` → COS `<PREFIX>/<合同>/<文件>.pdf`
@@ -17,11 +17,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "core"))
 
 import attach_store as A  # noqa: E402
-
-ROOT = Path(__file__).resolve().parent.parent
 LOCAL = ROOT / "附件"
 
 

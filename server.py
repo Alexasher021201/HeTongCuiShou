@@ -2,7 +2,7 @@
 """合同管理与催收系统 1.0 —— Web 服务端（Python 标准库，零第三方依赖）。
 
 页面布局参考《AI 人力资源管理助手》：侧边栏导航 + 多视图工作台。
-- 确定性引擎全部复用 scripts/（巡检/利息/时效/驾驶舱）；
+- 确定性引擎全部复用 core/（巡检/利息/时效/驾驶舱）；
 - 大模型走 DeepSeek 云端直连（OpenAI 兼容协议，密钥存 runtime/config.json）；
 - ⚠️ 2026-10-16 用户口径：本系统将放到自建云服务器上运维，**脱敏 / 数据分级 / S3 拦截 /
   文书门禁全部删除**（见 文档/系统现状与接续.md（10-16 口径））。台账切片与手打内容**按原文**发往模型；
@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "core"))
 
 import ledger as L                                    # noqa: E402
 import config_loader                                   # noqa: E402
@@ -1855,7 +1855,7 @@ def api_patrol() -> dict:
     if _role and _role != U.ROLE_SUPER:
         return {"ok": False, "output": "", "alerts": [],
                 "error": "巡检是系统运维动作，只对超级管理员开放"}
-    script = ROOT / "scripts" / "patrol.py"
+    script = ROOT / "core" / "patrol.py"
     try:
         env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         r = subprocess.run([sys.executable, str(script), "--scope", "all"], cwd=str(ROOT),
@@ -1911,7 +1911,7 @@ def api_contract_detail(cid: str) -> dict:
 
 # ---------------- 催收队列（两池口径，2026-10-22 加「选池」栏） ----------------
 # · 润达池：财务源表 `项目收款分析（主表）.xlsx` 的快照文件（`台账/催收队列.csv`），
-#           由「按源表重建」生成 —— 与 `scripts/collection_queue.py` 完全同口径。
+#           由「按源表重建」生成 —— 与 `core/collection_queue.py` 完全同口径。
 # · 晨越池：**晨越池合同数据的实时投影** —— 那 15 列在晨越池 `contracts.csv` 里全部是真实列
 #           （实证：240 份合同 × 15 列 3600 格，与源表快照逐格比对仅「竣工验收报告时间」因
 #           日期列不含文本而不同：源表写「无/暂未交至公司」= 没有竣工报告，池里存空白 = 同义）。
@@ -1956,7 +1956,7 @@ def _q_raw(v) -> str:
 
 
 def _q_amount(v) -> str:
-    """金额 → 2 位小数；非数字**原样**（与 scripts/collection_queue.py 的 _fmt_amount 同口径）。"""
+    """金额 → 2 位小数；非数字**原样**（与 core/collection_queue.py 的 _fmt_amount 同口径）。"""
     s = _q_raw(v)
     if not s:
         return ""
@@ -3393,7 +3393,7 @@ def _reviewers(company_id: str = "") -> list[dict]:
 # 2026-11-30：节点审核**死链路**整体删除（`_notify_reviewers` / `api_node_requests` /
 # `api_node_request_review` 与对应两条路由）。2026-11-19 审核流本已下线、前端铃铛早就不调
 # 这两个接口，`node_request` 表恒空 —— 留着只会让人以为系统还有审批环节。
-# 表结构与 `scripts/node_requests.py` 保留（历史数据/回滚用），运行时不再 import。
+# 表结构与 `core/node_requests.py` 保留（历史数据/回滚用），运行时不再 import。
 
 
 def api_add_nodes_batch(data: dict) -> dict:
@@ -5897,7 +5897,7 @@ def api_append_action(data: dict) -> dict:
     """Web 入口的硬校验：合同必须存在；节点非空时必须属于该合同（空节点＝按合同整体登记）。
 
     校验顺序：合同非空 → 合同存在 → 节点归属 → 日期解析（日期后置，避免报错误导）。
-    命令行入口 scripts/append_action.py 保持宽松（Agent 台账写入口，不受此处约束）。
+    命令行入口 core/append_action.py 保持宽松（Agent 台账写入口，不受此处约束）。
 
     2026-10-22：加 `pool`（`main`/`ledger`，缺省 ledger）—— 「动作留痕」卡的合同下拉与
     落盘目标都跟着所选池走：校验用**该池**的合同/节点，写盘进**该池**的 `actions.csv`。
@@ -9041,7 +9041,7 @@ def _dedup_node_id(nid: str, exist_ids: set[str]) -> str:
 
 
 # 汇总行标记（小计 / 合计 / 总计）：源表里用于「分类汇总」的行，不是项目，导入时跳过。
-# 与 scripts/collection_queue.py 既有口径一致（「源表最后一行是『合计』行…按设计跳过」）。
+# 与 core/collection_queue.py 既有口径一致（「源表最后一行是『合计』行…按设计跳过」）。
 _SUMMARY_TOKENS = {"小计", "合计", "总计", "共计", "累计", "小計", "合計", "總計", "總合計"}
 # 汇总标记可能带「合计：」「合计(元)」这类后缀，判定前剥掉尾部标点与金额单位
 _SUMMARY_STRIP_RE = re.compile(r"[：:：,，、。．.\s]+$|[(（][^()（）]*[)）]$")

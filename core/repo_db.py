@@ -161,7 +161,7 @@ def lib_of(path: Path) -> tuple[str, str | None]:
     """【历史脚本专用，运行时禁止调用】从 CSV 路径反推 (pool, 库名)。
 
     2026-11-27：库概念已下线，运行时一律用 `pool_of()`。保留本函数只为让
-    `scripts/migrate_header_map.py` 这类一次性脚本还能 import —— 它们读的是旧表结构，
+    `core/migrate_header_map.py` 这类一次性脚本还能 import —— 它们读的是旧表结构，
     阶段 2 删掉 `lib` 表后自然作废。**新代码不要再用它。**
     """
     pool = pool_of(path)
@@ -198,7 +198,7 @@ REQUEST_COLS = ["request_id", "pool", "lib", "contract_id", "contract_name", "no
                 "company_id",
                 "status", "requester_id", "requester_name", "created_at",
                 "reviewer_id", "reviewer_name", "reviewed_at", "note"]
-# 企业删除申请（2026-11-10）：与 scripts/company_requests.py 的 COLS 一致
+# 企业删除申请（2026-11-10）：与 core/company_requests.py 的 COLS 一致
 CO_REQUEST_COLS = ["request_id", "company_id", "company_name", "confirm_text", "snapshot",
                    "status", "requester_id", "requester_name", "created_at",
                    "reviewer_id", "reviewer_name", "reviewed_at", "note"]

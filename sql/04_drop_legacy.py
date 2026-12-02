@@ -52,7 +52,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "core"))
 
 # 连接参数兜底：环境变量优先（容器里只有它），否则读启动脚本里的 HTCS_DB_*。
 _BAT = ROOT / "启动合同管理系统.bat"

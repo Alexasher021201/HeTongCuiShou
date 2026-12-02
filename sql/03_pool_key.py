@@ -41,9 +41,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "core"))
 
-# 连接参数兜底已收口到 scripts/db.py 的 `_load_bat_env()`（2026-11-27）：
+# 连接参数兜底已收口到 core/db.py 的 `_load_bat_env()`（2026-11-27）：
 # 没有 HTCS_DB_* 环境变量时自动从「启动合同管理系统.bat」补，任何脚本 import db 都受益。
 import db  # noqa: E402
 

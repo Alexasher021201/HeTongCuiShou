@@ -29,13 +29,13 @@ T4 都不中 → 孤儿，`apply` 默认拒绝执行（--force 才跳过并记�
 
 用法
 ----
-    python scripts/migrate_node_payments_keep.py status
-    python scripts/migrate_node_payments_keep.py snapshot
-    python scripts/migrate_node_payments_keep.py clear-node --dir <快照目录> --yes
-    python scripts/migrate_node_payments_keep.py plan  --dir <快照目录>
-    python scripts/migrate_node_payments_keep.py apply --dir <快照目录> --yes
-    python scripts/migrate_node_payments_keep.py verify --dir <快照目录>
-    python scripts/migrate_node_payments_keep.py rollback --dir <快照目录> --yes
+    python tools/migrate_node_payments_keep.py status
+    python tools/migrate_node_payments_keep.py snapshot
+    python tools/migrate_node_payments_keep.py clear-node --dir <快照目录> --yes
+    python tools/migrate_node_payments_keep.py plan  --dir <快照目录>
+    python tools/migrate_node_payments_keep.py apply --dir <快照目录> --yes
+    python tools/migrate_node_payments_keep.py verify --dir <快照目录>
+    python tools/migrate_node_payments_keep.py rollback --dir <快照目录> --yes
 
     --db <库名>   指定目标库（演练用，默认取 `启动合同管理系统.bat` 里的 HTCS_DB_NAME）
     --yes         真正写入；不带一律 dry-run
@@ -483,8 +483,8 @@ def cmd_apply() -> int:
 
 def _resync_contract_money() -> int:
     """复用 server 的唯一重算口径，不另写一套（铁律：一个事实一个源）。"""
-    sys.path.insert(0, str(ROOT))          # server.py 在根，不在 scripts/
-    sys.path.insert(0, str(ROOT / "scripts"))
+    sys.path.insert(0, str(ROOT))          # server.py 在根，不在 tools/
+    sys.path.insert(0, str(ROOT / "core"))
     import db as _db  # noqa: E402
     if str(_db.cfg().get("database") or "") != DB_NAME:
         print(f"  ⚠ 跳过合同金额重算：server 侧连的是 {_db.cfg().get('database')}，不是 {DB_NAME}")

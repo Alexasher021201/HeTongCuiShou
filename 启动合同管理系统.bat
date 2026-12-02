@@ -41,9 +41,9 @@ rem ============================================================
 rem  确保数据库可用（2026-11-09）
 rem  Docker Desktop 关机后不会自启，容器跟着不在。原来这里只探测不拉起，
 rem  双击后要卡几十秒，然后 python 连不上库直接退出 —— 用户看到的就是「打不开」。
-rem  现在交给 scripts\ensure_db.ps1：按需启动 Docker Desktop → 起容器 → 等端口。
+rem  现在交给 tools\ensure_db.ps1：按需启动 Docker Desktop → 起容器 → 等端口。
 rem ============================================================
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\ensure_db.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\ensure_db.ps1"
 if errorlevel 1 (
   echo.
   echo [错误] 数据库没有起来，系统无法启动。

@@ -9,8 +9,8 @@
     两者不同生共死。现在把字典也放进库：`header_map`（表头）+ `ext_col`（动态列）。
 
 用法：
-    python scripts/migrate_header_map.py            # 预演：只打印，不写
-    python scripts/migrate_header_map.py --apply    # 真写（幂等，可重复跑）
+    python tools/migrate_header_map.py            # 预演：只打印，不写
+    python tools/migrate_header_map.py --apply    # 真写（幂等，可重复跑）
 
 前置：`header_map` 需已加 `idx / std` 两列，且存在 `ext_col` 表（见 sql/01_schema.sql）。
 连接参数照旧走环境变量 HTCS_DB_HOST / PORT / USER / PASSWORD / NAME。
@@ -21,8 +21,10 @@ import json
 import sys
 from pathlib import Path
 
-import repo_db
-import ledger as L
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
+
+import repo_db  # noqa: E402
+import ledger as L  # noqa: E402
 
 APPLY = "--apply" in sys.argv
 

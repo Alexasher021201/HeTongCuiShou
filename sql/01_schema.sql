@@ -201,7 +201,7 @@ CREATE TABLE IF NOT EXISTS ext_col (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ---------------------------------------------------------------- 节点审核申请
--- 列名与 scripts/node_requests.py 的 COLS 一一对应（字段不改，改代码只改实现）
+-- 列名与 core/node_requests.py 的 COLS 一一对应（字段不改，改代码只改实现）
 CREATE TABLE IF NOT EXISTS node_payment (
   id           BIGINT       NOT NULL AUTO_INCREMENT,
   contract_ref BIGINT       NOT NULL COMMENT 'contract.id',
@@ -240,7 +240,7 @@ CREATE TABLE IF NOT EXISTS node_request (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ---------------------------------------------------------------- 站内通知
--- 列名与 scripts/notices.py 的 NOTICE_COLS 一一对应
+-- 列名与 core/notices.py 的 NOTICE_COLS 一一对应
 CREATE TABLE IF NOT EXISTS notice (
   notice_id  VARCHAR(64) PRIMARY KEY,
   to_user    VARCHAR(64)  NOT NULL,
@@ -268,7 +268,7 @@ CREATE TABLE IF NOT EXISTS pool (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ---------------------------------------------------------------- 企业删除申请（2026-11-10）
--- 列名与 scripts/company_requests.py 的 COLS 一一对应
+-- 列名与 core/company_requests.py 的 COLS 一一对应
 -- 超管二次输入企业名发起 → 铃铛里点确认才真删；requester/reviewer 就是留痕。
 CREATE TABLE IF NOT EXISTS company_request (
   request_id     VARCHAR(64)  PRIMARY KEY,

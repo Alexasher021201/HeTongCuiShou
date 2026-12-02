@@ -18,10 +18,10 @@
 不开放手填，也就不需要原文列。
 
 用法：
-    python scripts/migrate_20261121_raw_cols.py                 # dry-run
-    python scripts/migrate_20261121_raw_cols.py --yes           # 执行（默认库 htcs）
-    python scripts/migrate_20261121_raw_cols.py --yes --db htcs_t
-    python scripts/migrate_20261121_raw_cols.py --yes --root    # 用 root（跨库 / 测试库）
+    python tools/migrate_20261121_raw_cols.py                 # dry-run
+    python tools/migrate_20261121_raw_cols.py --yes           # 执行（默认库 htcs）
+    python tools/migrate_20261121_raw_cols.py --yes --db htcs_t
+    python tools/migrate_20261121_raw_cols.py --yes --root    # 用 root（跨库 / 测试库）
 
 幂等：逐列查 information_schema，已存在跳过；不动任何数据。
 """

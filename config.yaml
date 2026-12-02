@@ -1,5 +1,5 @@
 # config.yaml —— 全部催收策略规则外置，改规则不改代码（设计 v1 §10 + v2 §10）
-# 仅需 Python 标准库：本文件由 scripts/config_loader.py（YAML 子集解析器）读取
+# 仅需 Python 标准库：本文件由 core/config_loader.py（YAML 子集解析器）读取
 
 grace_periods:
   demand_letter_days: 10          # 催款函限期（手册：5-10 日）
@@ -66,6 +66,6 @@ write_scope:                      # Agent 唯一写区（pre_write_hook 双保�
 platform:
   # ⚠️ 2026-11-27 核实：原 `daily_patrol: "0 9 * * *"` 这行**没有任何代码读它**，
   #    定时任务从来不存在（只靠人点「立即巡检」）。删掉这个键是为了不让配置撒谎 ——
-  #    要真定时，请在宿主机装 crontab 调 `python scripts/patrol.py`，并让「上次执行时间」
+  #    要真定时，请在宿主机装 crontab 调 `python core/patrol.py`，并让「上次执行时间」
   #    在 /healthz 或页面上可见，否则失败了没人知道。
   #    另：11-27 起巡检已不写任何业务数据，不跑也不会让页面数字变错。

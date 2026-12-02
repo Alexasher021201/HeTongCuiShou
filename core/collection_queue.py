@@ -25,8 +25,8 @@
 
 用法
 ----
-    python scripts/collection_queue.py                     # 用默认源表路径
-    python scripts/collection_queue.py <源表.xlsx> <输出.csv>
+    python core/collection_queue.py                     # 用默认源表路径
+    python core/collection_queue.py <源表.xlsx> <输出.csv>
 
 源表路径默认取项目外层目录的 `项目收款分析（主表）.xlsx`；找不到则报错退出，
 绝不生成空表覆盖已有快照（避免「静默清空」这类假信号）。

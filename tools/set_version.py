@@ -9,8 +9,8 @@
 其他位置全部由本脚本写入，**不要手改**。
 
 用法：
-    python scripts/set_version.py 1.2.17     # 改源并传播
-    python scripts/set_version.py --check    # 只检查是否一致，不改（退出码 1 = 不一致）
+    python tools/set_version.py 1.2.17     # 改源并传播
+    python tools/set_version.py --check    # 只检查是否一致，不改（退出码 1 = 不一致）
 """
 from __future__ import annotations
 
