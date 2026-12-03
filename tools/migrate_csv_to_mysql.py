@@ -6,8 +6,11 @@
 这个脚本把它们搬进库，省得重新导一遍 Excel。
 
 用法（先设好 HTCC_DB_* 环境变量）：
-    python scripts/csv_to_mysql.py            # 预演，只统计
-    python scripts/csv_to_mysql.py --apply    # 真写
+    python tools/migrate_csv_to_mysql.py            # 预演，只统计
+    python tools/migrate_csv_to_mysql.py --apply    # 真写
+
+⚠️ 2026-10-30 的一次性迁移，**已经执行完**（数据在 MySQL 里）。
+   2026-12-03 从 `归档/旧脚本/` 移到 tools，与其他 migrate_* 放一起，仅作历史参考。
 """
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
 
 import db  # noqa: E402
 import repo_db  # noqa: E402
