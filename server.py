@@ -170,7 +170,8 @@ from api.kb import (_company_name_map, _kb_name_cache, _kb_scope_companies, api_
 from api.notices import (_attach_notice_targets, _current_user_id, api_notices,
                          api_notices_read)
 from api.settings import (LAST_SUPER_ERR, _active_super_count, _companies_for, _company_counts,
-                          _ensure_default_pools, _guard_last_super, _require_hq, _zone_values,
+                          _company_name_of, _company_snapshot, _ensure_default_pools,
+                          _guard_last_super, _require_hq, _zone_values,
                           api_companies, api_company_requests, api_company_save, api_libraries,
                           api_pools, api_users, api_users_delete)
 
@@ -1063,8 +1064,9 @@ class Handler(BaseHTTPRequestHandler):
                 AL.add(path=u.path, user=_me, body=body, result=_r,
                        company_id=_co, company_name=_company_name_of(_co),
                        ip=(self.client_address[0] if self.client_address else ""))
-            except Exception:
-                pass
+            except Exception as _ae:
+                # 不阻塞业务，但留痕 —— 见 core/audit_log.py 同名说明。
+                ACL.exc("do_POST.audit", _ae)
             # 文件下载（2026-10-30 导出报表走 POST，要带图片就不适合放 query）
             if isinstance(_r, dict) and "__file" in _r:
                 from urllib.parse import quote as _q

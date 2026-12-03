@@ -257,11 +257,21 @@ def api_users_delete(data: dict) -> dict:
     uid = str(data.get("user_id", "") or "").strip()
     if not uid:
         return {"ok": False, "error": "缺少 user_id"}
+    # 删之前先把目标记下来 —— 删完就查不到了，操作日志的「对象」列会永远空白。
+    # 2026-11-27 那条「删除账号」记录就是这样：target_name 是空的，事后没人知道删了谁。
+    # 返回值里带 name，分发层的 audit_log._target() 会把它写进 target_name。
+    target = next((u for u in U.load_users() if str(u.get("user_id") or "") == uid), None)
+    if target is None:
+        return {"ok": False, "error": "账号不存在（可能已被删除）"}
     # 不许删掉最后一个启用的超管
     guard = _guard_last_super(uid, new_status=U.ST_DISABLED)
     if guard:
         return guard
-    return {"ok": True, "deleted": U.delete(uid)}
+    ok = U.delete(uid)
+    return {"ok": bool(ok), "deleted": bool(ok),
+            "name": str(target.get("name") or ""),
+            "account": str(target.get("account") or ""),
+            "role": str(target.get("role") or "")}
 
 
 def api_libraries(q: dict | None = None) -> dict:

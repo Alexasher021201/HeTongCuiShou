@@ -281,8 +281,12 @@ def add(*, path: str, user: dict, body, result, company_id: str, company_name: s
                      row["user_id"], row["user_name"], row["role"], row["action"],
                      row["target_type"], row["target_id"], row["target_name"],
                      row["detail"], row["result"], row["ip"]))
-    except Exception:
-        pass
+    except Exception as _e:
+        # 记日志失败不能影响业务，但**必须留痕**：原来这里是裸 `pass`，
+        # 2026-12-03 拆分时 `_company_name_of` 漏导入 → 所有 POST 的审计静默失效，
+        # 两小时没人发现（响应一切正常，只是日志不写）。
+        import access_log as _ACL
+        _ACL.exc("audit_log.add", _e)
 
 
 def query(company_id: str, limit: int = 100, q: str = "",
