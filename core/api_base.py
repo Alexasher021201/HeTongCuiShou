@@ -39,6 +39,9 @@ import repo_db
 
 ROOT = Path(__file__).resolve().parent.parent
 ATTACH_DIR = ROOT / "附件"
+# 2026-12-03：放这里给各 api 模块用。server.py 里另有一份同值定义 ——
+# 它要 `RUNTIME.mkdir()`，而那行在 import api_base 之前，改成 import 会 NameError。
+RUNTIME = ROOT / "runtime"
 
 _vis_cache = threading.local()
 

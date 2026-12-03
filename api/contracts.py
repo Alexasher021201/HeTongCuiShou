@@ -40,8 +40,6 @@ import users as U
 from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
                      rule_from_config, statute_days_remaining)
 
-from api.drafts import api_drafts   # 台账列表要带草稿标记（单向依赖：drafts 不反向依赖本模块）
-
 from api_base import (ROOT, POOL_DIR, NODE_ATTACH_COL, _POOL_KEY_RE, _UNIT_SCALES, _vis_cache, _alias_hit, _attach_safe_name, _contract_ref_of, _contract_row_for_write, _current_company_id, _db_pool_rows, _default_company_id, _ensure_contract_visible, _ensure_pool_files, _ext_col_keys, _guard_contract_write, _key_aliases, _ledger_denied, _norm_pool, _num_norm, _pool_dir, _pool_of_dir, _pools_for, _ref_int, _strip_num_symbols, _vis_pair, _visible_cids, _visible_refs, _date_norm, _dec_or_zero, _is_retention, _load_all, _read_csv_dicts, _ensure_ledger_files)
 
 def _contract_choices(q: str) -> list[dict]:
@@ -662,6 +660,10 @@ def api_contract_detail(cid: str) -> dict:
                 "confirmed_by": a.confirmed_by or "", "note": a.note,
                 "attachment": getattr(a, "attachment", "") or ""}
                for a in sorted(led.actions_of(cid), key=lambda x: x.plan_date)]
+    # 2026-12-03：改成函数内 import。`drafts` 现在会 import 本模块（取 _fill_map 要的
+    # _add_years / _overdue_status / _cell_show），模块级互相 import 会循环。
+    # 依赖方向固定为 drafts → contracts，这里只是「顺手看一眼有没有草稿」。
+    from api.drafts import api_drafts
     drafts = api_drafts(cid)
     return {"contract": contract_brief(led, cfg, cid, today), "nodes": nodes,
             "actions": actions, "drafts": drafts,
