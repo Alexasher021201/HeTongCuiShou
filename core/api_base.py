@@ -26,11 +26,13 @@ from __future__ import annotations
 import os
 import re
 import threading
+from datetime import date, datetime, timedelta
 import time
 from decimal import Decimal
 from pathlib import Path
 
 import auth
+import config_loader
 import ledger as L
 import repo
 import repo_db
@@ -476,5 +478,84 @@ def _ensure_pool_files() -> None:
                             ("receivables.csv", L.RECEIVABLE_COLS),
                             ("actions.csv", L.ACTION_COLS)):
             p = POOL_DIR / fname
+            if not p.exists():
+                repo.write_csv(p, cols, [])
+
+# ---------------------------------------------------------------- 通用工具（2026-12-03 从 contracts 提上来）
+# 这几个本来是合同域闭包顺带搬过去的，但被节点域/导入域都要用 —— 放合同模块里
+# 会让 `from api.contracts import _date_norm` 这种反直觉的依赖出现。提到公共层。
+
+def _load_all():
+    """读配置 + 台账。
+
+    ⚠️ 2026-10-15 全量自检补：台账文件缺失时**先补空头文件**再读 —— 原来只有「一键导入」
+    会补，于是全新安装（或像这次把测试数据清空还原纯净 app）后每个读接口都 500
+    （`LedgerError: missing_file`），页面全白。"""
+    cfg = config_loader.load_config(ROOT)
+    _ensure_ledger_files()
+    led = L.load_ledger()
+    return cfg, led
+
+
+def _is_retention(desc: str) -> bool:
+    """节点是否质保金。判据在 `ledger.is_retention`（2026-11-25 收口，别在这里另写一份）。"""
+    return L.is_retention(desc)
+
+
+def _dec_or_zero(v) -> Decimal:
+    try:
+        return Decimal(_num_norm(v) or "0")
+    except Exception:
+        return Decimal("0")
+
+
+def _date_norm(val: str) -> str:
+    """日期列规范化 + 合法性闸门。
+
+    ① 裸数字且落在 Excel 序列号区间（1954–2119 年）→ 按日期换算成 ISO；
+    ② 结果按**可得精度**输出（用户 2026-10-15 口径「没有日期就记到月就行了」）：
+         · 完整日期 → `YYYY-MM-DD`
+         · 只到月（源表 `2021-09-`）→ `YYYY-MM`
+         · 只到年（源表 `2022-`）   → `YYYY`
+       —— 截断日期不再当脏值丢弃，按精度保留，避免「本来知道年月却被清空」；
+    ③ 真非日期文本（`暂未交至公司` / `未注明` 之类）→ 空串（台账约定：缺项留空，不猜值）。
+
+    为什么 ③ 必须堵死：旧版只做 ①，这类文本会被原样写进台账，读取侧 date.fromisoformat()
+    直接抛异常，把整张台账打不开（2026-10-15 事故）。由调用方负责把「被留空的日期」汇总成
+    可读提示返回给用户；截断日期因已按精度保留，不再产生提示。
+    """
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if re.fullmatch(r"\d{5}(\.\d+)?", s):
+        f = float(s)
+        if 20000 <= f <= 80000:
+            from table_io import serial_to_str
+            s = serial_to_str(f)[:10]
+    d = L.parse_date(s)
+    return d.isoformat() if d else ""
+
+
+def _read_csv_dicts(path: Path, unscope: bool = False) -> list[dict]:
+    """读台账 CSV 为 dict 列表（表头外的多余列丢弃）。
+
+    2026-10-23 P1：**统一改走 `repo.read_table`** —— 全系统所有台账读取都过这一扇门，
+    以后加身份过滤只改 `repo.visible()` 一处，不用逐个接口去改。
+    当前 repo 的身份是「经营部/未登录」→ 全可见，**输出一个字节都没变**（已用金标准快照比对验证）。"""
+    return repo.read_table(path, unscope=unscope)
+
+
+def _ensure_ledger_files() -> None:
+    """全新台账兜底：任一表缺失就先补空头文件（load_ledger 要求 contracts/receivables/actions 都存在）。
+
+    ⚠️ 2026-10-15 全量自检补：原来只补 contracts/receivables —— 全新安装或把数据清空还原
+    纯净 app 后，`load_ledger()` 读 actions.csv 直接 `missing_file`，所有读接口 500、页面全白。
+    现在四张表（含 mirror_state）一起补；由 `main()` 启动时与 `_load_all()` 每次读取时兜底。"""
+    L.LEDGER_DIR.mkdir(exist_ok=True)
+    with L.ledger_write_lock():
+        for fname, cols in (("contracts.csv", L.CONTRACT_COLS),
+                            ("receivables.csv", L.RECEIVABLE_COLS),
+                            ("actions.csv", L.ACTION_COLS)):
+            p = L.LEDGER_DIR / fname
             if not p.exists():
                 repo.write_csv(p, cols, [])
