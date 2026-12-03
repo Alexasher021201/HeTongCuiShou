@@ -32,13 +32,13 @@ import tokenize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-# 2026-12-03：本脚本从 备份/retired_scripts 移进 tools。`db` 在 core/ 下，原来指向 HERE
+# 本脚本从 备份/retired_scripts 移进 tools。`db` 在 core/ 下，原来指向 HERE
 # 会 `No module named db`（移动前就是坏的，只是没人跑）。
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "core"))
 
-# 2026-12-03：server.py 已按职责拆到 api/*.py，只扫 server.py 会漏掉全部后端实现。
+# server.py 已按职责拆到 api/*.py，只扫 server.py 会漏掉全部后端实现。
 # 目标 = 后端全部 py + 前端两个文件。
 TARGETS = ["server.py"] + ["api/" + os.path.basename(p) for p in
            sorted(__import__("glob").glob(os.path.join(ROOT, "api", "*.py")))] + \

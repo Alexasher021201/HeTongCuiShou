@@ -20,7 +20,7 @@ class DuplicateActionError(Exception):
 
 
 # 动作类型白名单：与 web/index.html 的下拉选项、SOP 四层动作一一对应。
-# 2026-10-15 全量自检：原来此处**不校验**，`--type NOT_A_TYPE` 也能 rc=0 落库，
+# 全量自检：原来此处**不校验**，`--type NOT_A_TYPE` 也能 rc=0 落库，
 # 会让 patrol 的「已完成动作类型」永远匹配不上（等于留痕无效）。
 ACTION_TYPES = (
     "DEMAND_LETTER", "INVOICE", "VISIT", "LAWYER_LETTER", "INSTALLMENT_AGREEMENT",
@@ -47,7 +47,7 @@ def append_action(record: ActionRecord, ledger_dir: Path | None = None) -> str:
     base = sha1_key(record.contract_id, record.node_id,
                     record.plan_date.isoformat(), record.action_type)
     with ledger_write_lock(d):
-        # 2026-10-29 数据层迁移：走 repo（MySQL 开关生效时读库），
+        # 数据层迁移：走 repo（MySQL 开关生效时读库），
         # 原来直连 CSV 会绕过 repo → 写进文件、库里 0 行（实测踩过）。
         import repo
         rows: list[dict] = repo.read_table(path, unscope=True)
@@ -65,7 +65,7 @@ def append_action(record: ActionRecord, ledger_dir: Path | None = None) -> str:
             "statute_interrupt": "true" if record.statute_interrupt else "false",
             "confirmed_by": record.confirmed_by or "", "note": record.note,
             "attachment": getattr(record, "attachment", "") or "",
-            # 2026-11-20：带上合同主键。不带的话存储层会按编号找合同，而编号允许重复
+            # 带上合同主键。不带的话存储层会按编号找合同，而编号允许重复
             # （两池各一份、跨企业同编号），会静默挂到另一份合同上。
             "contract_ref": int(getattr(record, "contract_ref", 0) or 0),
         })

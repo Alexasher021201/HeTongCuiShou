@@ -89,7 +89,7 @@ def login(account: str, password: str, ledger_dir=None) -> LoginResult:
             "role": user.get("role", U.ROLE_CLERK),
             "zones": list(U.zones_of(user)),
             "owner_key": U.owner_key_of(user),
-            # 2026-11-10 多企业隔离：会话里带上企业归属，后续所有查询按它过滤
+            # 多企业隔离：会话里带上企业归属，后续所有查询按它过滤
             "company_id": str(user.get("company_id") or ""),
             "expires": _now() + SESSION_TTL}
     with _lock:

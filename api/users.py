@@ -40,7 +40,7 @@ def api_users_save(data: dict) -> dict:
     zones = data.get("zones") or []
     if isinstance(zones, str):
         zones = [z for z in zones.split("|") if z.strip()]
-    # 2026-11-23：片区改为动态字典，**任何非空值都合法**（不再是固定 8 项）。
+    # 片区改为动态字典，**任何非空值都合法**（不再是固定 8 项）。
     # 这里只做归一、去重和长度保护；合法值的清单由 `_zone_values()` 从合同数据算出来，
     # 前端下拉就是用它，账号绑定的值即使暂时没有合同在用也原样保留（不清配置）。
     zones = [z for z in dict.fromkeys(L.normalize_zone(z) for z in zones) if z]
@@ -60,7 +60,7 @@ def api_users_save(data: dict) -> dict:
         raw = next((u for u in U.load_users() if u.get("user_id") == uid), None)
         before = U.public_view(raw) if raw else None
 
-    # 2026-11-10 多企业：超管可指定企业；企业管理员只能管本企业、且不能造超管。
+    # 多企业：超管可指定企业；企业管理员只能管本企业、且不能造超管。
     _me = auth.get_request_user() or {}
     _is_super = _me.get("role") == U.ROLE_SUPER
     _my_cid = str(_me.get("company_id") or "")
@@ -75,7 +75,7 @@ def api_users_save(data: dict) -> dict:
             return {"ok": False, "error": "只能管理本企业的账号"}
         company_id = _my_cid
 
-    # 2026-11-13 用户口径（第二版）：**登录账号不能重复** —— 不是姓名。
+    # 用户口径（第二版）：**登录账号不能重复** —— 不是姓名。
     # 数据库虽然有 uk_account 唯一索引，但真撞车时抛的是底层异常，前端只能看到"保存失败"，
     # 不知道是账号重了。这里先查一遍，给明确提示；比对忽略大小写与首尾空格。
     _acc = str(data.get("account", "") or "").strip()
@@ -87,7 +87,7 @@ def api_users_save(data: dict) -> dict:
                 return {"ok": False,
                         "error": f"登录账号「{_acc}」已被占用（{_u.get('name') or ''}），请换一个"}
 
-    # 2026-10-23：别把最后一个超管降级/停用掉（否则没人能再进系统与设置）
+    # 别把最后一个超管降级/停用掉（否则没人能再进系统与设置）
     guard = _guard_last_super(uid, new_role=role, new_status=str(data.get("status", "") or "") or None)
     if guard:
         return guard
@@ -99,7 +99,7 @@ def api_users_save(data: dict) -> dict:
                "email": str(data.get("email", "") or "").strip(),
                "phone": str(data.get("phone", "") or "").strip(),
                "status": str(data.get("status", "") or U.ST_ACTIVE)}
-    # 2026-10-23：账号由经营部创建 —— 传了 password 就设/重置口令（PBKDF2 存散列，不存明文）
+    # 账号由经营部创建 —— 传了 password 就设/重置口令（PBKDF2 存散列，不存明文）
     pwd = str(data.get("password", "") or "")
     if pwd:
         if len(pwd) < 6:

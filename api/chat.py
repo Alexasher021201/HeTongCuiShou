@@ -199,11 +199,11 @@ def _chat_ledger_stats(led, cfg, today: date) -> str:
         items.sort(key=lambda x: x[0], reverse=True)
         return cnt, amt, items, warn
 
-    # 2026-11-13 用户口径：调用方（api_chat）传进来的 led 已经按身份裁好（统一出口），
+    # 用户口径：调用方（api_chat）传进来的 led 已经按身份裁好（统一出口），
     # 这里**不再裁第二遍** —— 两次裁剪口径不同会互相抵消，出现「列表有、AI 没有」。
     try:
         od_cnt, od_amt, od_items, od_warn = _scan(led)
-        # 2026-11-27（铁律 25）：告警走唯一出口 `alerts_live`，且把**本函数已裁好的 led**
+        # （铁律 25）：告警走唯一出口 `alerts_live`，且把**本函数已裁好的 led**
         #   传进去 —— 同一个 led 既算逾期又算告警，AI 嘴里的"合同份数/逾期数/告警数"必然自洽。
         #   原来读 `_alerts()` 快照（上次巡检冻结值），与驾驶舱实时数打架（188 vs 225）。
         al = alerts_dicts(SCOPE_ALL, led)
@@ -338,7 +338,7 @@ def _chat_ledger_stats(led, cfg, today: date) -> str:
             _d = str(_b.get("overdue_days_new") or "").strip()
             if _d and _d != "0":
                 _row += "｜逾期 " + _d + " 天"
-            # 2026-11-25：源表金额格是文字（「中标下浮率：25 %」）时，amount 是 0.00 ——
+            # 源表金额格是文字（「中标下浮率：25 %」）时，amount 是 0.00 ——
             # 不告诉模型原文，它会把这类合同当成"合同额 0 元"去算比例、下结论。
             _t = str(_b.get("amount_type") or "").strip()
             if _t and _t not in ("固定", "暂定"):
@@ -359,7 +359,7 @@ def _chat_ledger_stats(led, cfg, today: date) -> str:
         else:
             _proj_block += ("【清单说明：以上即全部合同；明细（节点、逐笔回款、附件）"
                             "不在本清单里，用户说出项目名或编号时系统会自动另附切片】\n")
-        # 2026-11-25 真登录实测踩坑：模型看到清单里编号成对出现，自行"去重"后告诉用户
+        # 真登录实测踩坑：模型看到清单里编号成对出现，自行"去重"后告诉用户
         # 「实际 18 份、系统报 36 份是错的」。两池各存一份是设计，总数就是含重复的行数。
         _proj_block += (f"【两池口径：{_pool_label('ledger')}与{_pool_label('main')}各存一份同名台账，同一编号在清单里出现两次"
                         "是设计（重复导入已被清理）；上面的「合同总数」就是两池行数合计，与首页 KPI 同源。"
@@ -496,7 +496,7 @@ def _ds_post(payload: dict, key: str, endpoint: str, base: str) -> dict:
         return {"ok": False, "status": e.code,
                 "error": _ds_http_error_text(e.code, raw, endpoint, base)}
     except Exception as e:
-        # 2026-11-25：超时/连不上都要说人话。实测网关偶发卡住 180 秒（同题重跑 10.9s 正常），
+        # 超时/连不上都要说人话。实测网关偶发卡住 180 秒（同题重跑 10.9s 正常），
         # 原来直接把 "TimeoutError: The read operation timed out" 甩给业务人员。
         if isinstance(e, (TimeoutError, socket.timeout)):
             return {"ok": False, "error": "模型响应超时（180 秒没返回）。多半是服务商侧拥堵，"
@@ -513,7 +513,7 @@ def _ds_read(data: dict) -> dict:
     choice = (data.get("choices") or [{}])[0]
     msg = choice.get("message", {}) or {}
     content = THINK_RE.sub("", (msg.get("content") or "")).strip()
-    content = _strip_tool_leak(content)      # 2026-10-23：截掉模型自编的 bash/DSML 工具调用标签
+    content = _strip_tool_leak(content)      # 截掉模型自编的 bash/DSML 工具调用标签
     return {"content": content,
             "reasoning": msg.get("reasoning_content") or "",
             "finish": choice.get("finish_reason") or "",
@@ -690,7 +690,7 @@ def wb_chat(messages: list[dict], *, max_tokens: int | None = None, probe: bool 
         ACL.exc("wb_chat", e)
     if not content:
         content = str(data.get("content") or data.get("reply") or "").strip()
-    content = _strip_tool_leak(content)      # 2026-10-23：同上，WorkBuddy 通道也要兜底
+    content = _strip_tool_leak(content)      # 同上，WorkBuddy 通道也要兜底
     out = {"ok": True, "content": content,
            "latency_ms": int((time.time() - t0) * 1000),
            "tokens_in": (data.get("usage") or {}).get("prompt_tokens", 0),
@@ -755,11 +755,11 @@ def audit_log(task_kind: str, provider: str, result: dict, *, reason: str) -> No
            "tokens_out": result.get("tokens_out", 0),
            "ok": bool(result.get("ok", True)),
            "reason": reason}
-    # 2026-11-25：失败也要留痕。原来只在成功时写，线上「AI 报错」事后查不到任何记录，
+    # 失败也要留痕。原来只在成功时写，线上「AI 报错」事后查不到任何记录，
     # 只能靠用户截图（实测 docker logs 近 72h 零命中）。错误原文截 300 字够定位。
     if not result.get("ok", True):
         rec["error"] = str(result.get("error") or "")[:300]
-    p = ROOT / "备份" / "router_audit.jsonl"
+    p = ROOT / "runtime" / "router_audit.jsonl"   # 运行数据，不放 备份/
     try:
         p.parent.mkdir(exist_ok=True)
         with p.open("a", encoding="utf-8") as f:
@@ -808,7 +808,7 @@ def api_chat(data: dict) -> dict:
     # —— 对话尾部：原样发给模型（最多带最近 16 条，避免上下文过长）——
     tail = messages[-_ai_int("history", 16, 4, 40):]
     out_tail = list(tail)
-    # 2026-11-13：用户最后一句 —— 既做向量检索的查询词，也用来识别他提的是哪份合同
+    # 用户最后一句 —— 既做向量检索的查询词，也用来识别他提的是哪份合同
     _last_user_text = next((str(m.get("content") or "") for m in reversed(tail)
                             if m.get("role") == "user"), "")
     # 🚨 2026-11-13 修复「上下文注入根本没用」的真正原因：
@@ -840,7 +840,7 @@ def api_chat(data: dict) -> dict:
     # 原代码会让 export_context_slice 抛 LedgerError → do_POST 兜底成 HTTP 500，
     # 整轮对话打不开。现在降级为「本轮不注入切片」，并在系统提示里说明一句。
     slice_present = False
-    # 2026-11-13 用户口径：删掉「手动选上下文」，改成**从提问里自动认**。
+    # 用户口径：删掉「手动选上下文」，改成**从提问里自动认**。
     # 说出完整合同号、或项目名的连续片段，就注入那一份的台账切片；认不准就一条都不注入。
     _auto_cids: list[str] = []
     if cid:
@@ -852,7 +852,7 @@ def api_chat(data: dict) -> dict:
         _parts = []
         for _c in _auto_cids:
             try:
-                # 2026-11-26：把**合同级**逾期状态/天数一起喂进去（与页面同一口径）。
+                # 把**合同级**逾期状态/天数一起喂进去（与页面同一口径）。
                 # 不传的话模型只能从节点明细推，会说出「逾期 762 天」而页面写「逾期 32 天」。
                 _sum = None
                 _ref_ai = 0
@@ -884,7 +884,7 @@ def api_chat(data: dict) -> dict:
         _cfg_led = {}
     # ⚠️ 统计必须用「两池合并」口径（_ledger_for_scope("all")），不能用上面那个 led ——
     #    led 只含润达池（299 份），跟首页 KPI 的 539 对不上，AI 会报错数，比不报更糟。
-    # 2026-11-13：`_led_all` 已在切片段之前按统一出口取好（并顺带修了"未定义"的 NameError），
+    # `_led_all` 已在切片段之前按统一出口取好（并顺带修了"未定义"的 NameError），
     # 这里不再重复取、也不再二次裁剪。
     _stats = _chat_ledger_stats(_led_all, _cfg_led, date.today())
     _sys_full = (sys_text + _CHAT_ENV_RULES
@@ -902,7 +902,7 @@ def api_chat(data: dict) -> dict:
         r = ds_chat(msgs)
 
     # —— 审计（只留运维字段）——
-    # 2026-11-25：失败也写。原来只有 ok=True 才落盘，模型报错在系统里查不到任何痕迹。
+    # 失败也写。原来只有 ok=True 才落盘，模型报错在系统里查不到任何痕迹。
     provider = r.get("provider", "deepseek_cloud")
     reason = (f"webapp/1.1.1 chat; provider={provider}; "
               f"slice={'yes' if slice_present else 'no'}; kb={'yes' if kb_used else 'no'}"
@@ -923,6 +923,6 @@ def api_providers() -> dict:
     from probe_providers import probe_all
     health = probe_all(cfg)
     ds = ds_ping()
-    # v1.1：WorkBuddy 自定义连接器状态并入健康面板（未启用时显示 DISABLED，不算故障）
+    # WorkBuddy 自定义连接器状态并入健康面板（未启用时显示 DISABLED，不算故障）
     wb = wb_probe_status()
     return {"health": health, "deepseek": ds, "workbuddy": wb}

@@ -46,7 +46,7 @@ def _alerts() -> list[dict]:
             al = json.loads(p.read_text(encoding="utf-8"))["alerts"]
         except Exception:
             return []
-        # 2026-10-23：按身份过滤（合同号为空的系统级告警保留）
+        # 按身份过滤（合同号为空的系统级告警保留）
         vis = _visible_cids()
         if vis is not None:
             al = [a for a in al
@@ -65,7 +65,7 @@ def api_patrol() -> dict:
     """
     _me = auth.get_request_user() or {}
     _role = str(_me.get("role") or "")
-    # 2026-11-10：巡检是**系统级**动作（备份全库 + 扫全部合同 + 重建驾驶舱），
+    # 巡检是**系统级**动作（备份全库 + 扫全部合同 + 重建驾驶舱），
     # 输出里带所有企业、所有片区的合同号与未付金额，只能给超管。
     # 原来还给经营部/企管/领导（SEE_ALL_ROLES 是本企业口径，巡检却是全库），实测企业B能拿到金泽 71 条。
     if _role and _role != U.ROLE_SUPER:
@@ -106,7 +106,9 @@ def api_audit() -> dict:
     另按每条记录的 ts 日期前缀单独累加「今日」，供设置页显示当天调用次数与 token 用量。
     ⚠️ 2026-10-16：脱敏 / 分级 / S3 拦截相关的统计项已整体删除；老记录里那些字段不再参与统计。
     """
-    p = ROOT / "备份" / "router_audit.jsonl"
+    # 2026-12-03：从 `备份/` 迁到 `runtime/` —— 备份目录混放代码备份和运行数据，
+    # 清理时误删过一次（历史统计丢了）。运行数据只该待在 runtime。
+    p = ROOT / "runtime" / "router_audit.jsonl"
     stats = {"calls": 0, "failed": 0, "tokens_in": 0, "tokens_out": 0,
              "today": {"calls": 0, "failed": 0, "tokens_in": 0, "tokens_out": 0}}
     today_iso = date.today().isoformat()
@@ -120,7 +122,7 @@ def api_audit() -> dict:
             stats["calls"] += 1
             stats["tokens_in"] += r.get("tokens_in", 0)
             stats["tokens_out"] += r.get("tokens_out", 0)
-            # 2026-11-25：老记录没有 ok 字段 → 一律当成功（当时根本不写失败记录）
+            # 老记录没有 ok 字段 → 一律当成功（当时根本不写失败记录）
             bad = r.get("ok") is False
             if bad:
                 stats["failed"] += 1
@@ -185,7 +187,7 @@ def api_audit_events(q: dict | None = None) -> dict:
         return {"ok": False, "error": "只有企业管理员或超级管理员可以查看操作日志",
                 "events": [], "companies": [], "company_id": ""}
     q = q or {}
-    # 2026-11-12：只看我自己（超管可跨企业，企管仍限本企业）
+    # 只看我自己（超管可跨企业，企管仍限本企业）
     mine = str(q.get("mine") or "").strip() in ("1", "true", "on")
     my_cid = str(me.get("company_id") or "")
     if role == U.ROLE_ADMIN_ENT:
@@ -207,7 +209,7 @@ def api_audit_events(q: dict | None = None) -> dict:
         limit = 100
     limit = max(1, min(limit, 500))
     qs = str(q.get("q") or "").strip()
-    # 2026-11-12 用户口径（两次确认后的最终版）：
+    # 用户口径（两次确认后的最终版）：
     #   · 企管能看到**本企业名下的所有操作** —— 包括超管对本企业做的
     #     （超管不属于任何企业，但他的操作落在被操作企业名下，这对企管是有效信息）；
     #   · 企管看不到**别家企业**的任何记录。
@@ -221,7 +223,7 @@ def api_audit_events(q: dict | None = None) -> dict:
                       target_type=str(q.get("target_type") or "").strip(),
                       user_id=str(q.get("user_id") or "").strip(),
                       days=_audit_days(q.get("days")))
-    # 2026-11-28：历史行里 action 存的是接口路径（补映射之前写的），渲染成「/api/pool_del」
+    # 历史行里 action 存的是接口路径（补映射之前写的），渲染成「/api/pool_del」
     # 这种给业务人看不懂的东西。这里按 ACTIONS 再翻一次，翻不到才原样保留。
     for _e in events:
         _a = str(_e.get("action") or "")
@@ -235,7 +237,7 @@ def api_audit_events(q: dict | None = None) -> dict:
                       "count": int(info.get("count") or 0), "deleted": False})
     # 企业被删了，但日志要留痕 —— 用快照名字补一项「已删除企业」，**只有超管**能看到。
     # ⚠️ 不能补给企管：那等于把别家企业的名字和日志条数透给他（实测踩过）。
-    # 2026-11-28 用户口径：下拉里出现「out_company（已删除）」这种残留项，删干净。
+    # 用户口径：下拉里出现「out_company（已删除）」这种残留项，删干净。
     # 企业下拉只列**当前真实存在**的企业；历史日志里指向已不存在企业的记录，
     # 让它随企业一起沉底，不再单独造一项（info["name"] 为空时还会把内部 id 露出来）。
     total = len(events) if mine else int((counts.get(cid) or {}).get("count") or 0)

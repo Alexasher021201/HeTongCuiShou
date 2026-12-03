@@ -50,7 +50,7 @@ TABLE_FILES = {
     "mirror_state": "mirror_state.csv",
 }
 
-# 2026-11-06 修复（测试报告 P0-2）：角色常量**只保留 users.py 一处定义**。
+# 复（测试报告 P0-2）：角色常量**只保留 users.py 一处定义**。
 # 这里原来自己抄了一份，加「领导(leader)」角色时只改了 users.py —
 # 结果 users 认为领导能看全部、repo 认为不能 → 建了领导账号也看不到数据。
 # 现在统一从 users 导入，以后再改角色只改一个文件。
@@ -124,8 +124,8 @@ def visible(row: dict, session: Session | None = None) -> bool:
     s = session or current_session()
     if s.sees_all():
         return True
-    # 2026-11-10 多企业隔离：**先判企业，再判片区**。
-    # 2026-11-21 修：行的 company_id 为空（历史/异常数据）时，原来放行给本企业规则，
+    # 多企业隔离：**先判企业，再判片区**。
+    # 行的 company_id 为空（历史/异常数据）时，原来放行给本企业规则，
     # 导致「空归属行对所有企业可见」。现在空归属行**只对无企业归属的账号（超管/system）可见**，
     # 有企业的账号一律看不到 —— 避免靠「没人踩」而不是靠机制挡住越权。
     rc = str(row.get("company_id", "") or "").strip()
@@ -135,7 +135,7 @@ def visible(row: dict, session: Session | None = None) -> bool:
         return False
     if s.sees_company_all():
         return True
-    # 2026-10-24 用户口径：**取消「负责人」，一律按片区**。
+    # 用户口径：**取消「负责人」，一律按片区**。
     # 项目负责人与片区经理都只看自己绑定片区的数据；片区为空的数据只有经营部/超管可见。
     zone = str(row.get("zone", "") or "").strip()
     if not zone:
@@ -143,8 +143,8 @@ def visible(row: dict, session: Session | None = None) -> bool:
     return zone in s.zones
 
 
-# 2026-10-29 数据层迁移：读写走 MySQL（见 repo_db.py）。
-# 2026-11-27：`first_lib()` 已删 —— 库概念下线，池是唯一容器，没有「第一个库」这回事。
+# 数据层迁移：读写走 MySQL（见 repo_db.py）。
+# `first_lib()` 已删 —— 库概念下线，池是唯一容器，没有「第一个库」这回事。
 def db_mode() -> bool:
     """是否走 MySQL —— 恒为 True（2026-11-18：CSV 模式已下线）。
 
@@ -177,7 +177,7 @@ def _apply_scope(rows: list[dict], path: Path, unscope: bool,
     if path.stem not in TABLE_FILES:
         return rows
     if path.stem in ("receivables", "actions"):
-        # 2026-11-25：判据收到 `sub_visible` 一处（server._sub_visible 也调它），
+        # 判据收到 `sub_visible` 一处（server._sub_visible 也调它），
         # 编号集与主键集一次算完（visible_pair），不再在这里手写两套分支。
         vis_ids, refs = visible_pair(path.parent, s)
         if refs is None:
@@ -207,7 +207,7 @@ def read_table(ledger_dir_or_path: Path | str, table: str | None = None,
         # 否则变成 contracts.csv/contracts.csv，库名解析成文件名，读出来 0 行（实测踩过）。
         path = p if p.name == TABLE_FILES.get(table) else table_path(p, table)
 
-    # 2026-10-30 用户口径：「彻底转型 MySQL，CSV 彻底删除」。
+    # 用户口径：「彻底转型 MySQL，CSV 彻底删除」。
     # 原来这里判 db_mode() 后还要落一段 CSV 读取兜底，现在直接删掉：
     # 数据只有一处（MySQL），不存在「文件还在就偷偷读文件」的分支。
     if table in _DB_TABLES:
@@ -328,7 +328,7 @@ def write_csv(path: Path | str, header: list[str], rows,
         #   {"lib": True}             → 该库范围（11-06 护栏：本次行数 ≥ 库内现有行数才删）
         #   {"contract_refs": [id]}   → 这些合同范围（keep 为空即清空它们的节点）
         # 不声明就只 UPSERT 不删（"补空表头"这类空写入才不会误清库）。
-        # 2026-11-13 实测的坑：节点全删时 keep 为空，旧代码 `if keep:` 直接跳过 DELETE，
+        # 实测的坑：节点全删时 keep 为空，旧代码 `if keep:` 直接跳过 DELETE，
         # 接口返回 removed 两条、库里还在。
         repo_db.write(path, path.stem, list(rows), replace_scope=replace_scope)
         return

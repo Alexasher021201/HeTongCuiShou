@@ -46,7 +46,7 @@ def run_daily_check(led: Ledger, today: date, cfg: dict) -> list[Alert]:
         # alert_id 语义仍是「当天清单」的幂等键（同日同内容重复巡检 → 同 id，不会堆积），
         # 但**必须把 severity 与文案一起纳入哈希**：同合同同日可能同时触发多条不同告警
         # （律师函升级 / 工信部 / 国务院督查 / 时效 …），只哈希 (kind,cid,nid,today) 会撞号。
-        # 2026-10-15 全量自检实测：146 条告警只剩 116 个唯一 id，20 个 id 被 50 条告警共用
+        # 全量自检实测：146 条告警只剩 116 个唯一 id，20 个 id 被 50 条告警共用
         # —— 前端/Agent 若拿 alert_id 当 key 会串行。
         alerts.append(Alert(sha1_key(kind, cid, nid or "", today.isoformat(), str(sev), msg, sug),
                             kind, sev, cid, nid, msg, sug))
@@ -54,7 +54,7 @@ def run_daily_check(led: Ledger, today: date, cfg: dict) -> list[Alert]:
     for c in led.contracts:
         if c.status == "CLOSED":
             continue
-        # 2026-11-16 修：原来一律 `nodes_of(c.contract_id)`（按**编号**取节点）。
+        # 原来一律 `nodes_of(c.contract_id)`（按**编号**取节点）。
         # 源表有 2 组重复编号（CY-JL-2020-009 / CY-QZ-2022-001），那两份合同会互相
         # 取到对方的节点 → 每条预警都算两遍（实测 009 出了 12 条，应为 6 条）。
         # 有内部主键就按 contract_ref 精确取；CSV 模式 id=0 时才退回编号。
@@ -68,7 +68,7 @@ def run_daily_check(led: Ledger, today: date, cfg: dict) -> list[Alert]:
 
         for n in nodes:
             # 逾期判定统一走 ledger.node_is_overdue：有应付日按应付日，无则按项目现实进度兜底
-            # 2026-11-27：这里原来还有 `n.status == "PAID"` 这个前置条件 —— 它读的是**库里的
+            # 这里原来还有 `n.status == "PAID"` 这个前置条件 —— 它读的是**库里的
             # 陈旧值**（唯一写入点是巡检自己，不跑就不更新），已删。`unpaid <= 0` 就是 PAID
             # 的定义（见 `ledger.node_status()`），同一个判断用现算的值，不依赖库状态。
             if n.unpaid <= 0:
@@ -79,7 +79,7 @@ def run_daily_check(led: Ledger, today: date, cfg: dict) -> list[Alert]:
             overdue_days = node_overdue_days(n, c, today)
             overdue_nodes.append((n, overdue_days))
 
-            # 2026-11-27：这里原来有 `n.status = "OVERDUE"` 并在巡检结束后整表写回库。
+            # 这里原来有 `n.status = "OVERDUE"` 并在巡检结束后整表写回库。
             # 已删除 —— 节点状态是**派生值**（读多少 + 过没过应付日就能算），
             # 落库只会让「不跑巡检 = 状态停在旧值」；改由 `ledger.node_status()` 请求时现算。
             # 顺带消掉一个真实风险：`save_receivables` 是整表覆写，与网页端同时写会互相吞行
@@ -97,7 +97,7 @@ def run_daily_check(led: Ledger, today: date, cfg: dict) -> list[Alert]:
             if eff is not None:
                 msg = f"节点 {disp_node_no(n.node_id)} 逾期 {overdue_days} 天，未付 {_q(n.unpaid)} 元"
             else:
-                # 2026-10-16 用户口径：「没有竣工验收报告的时间但是已经竣工的就显示天数不详，
+                # 用户口径：「没有竣工验收报告的时间但是已经竣工的就显示天数不详，
                 # 有验收报告的就显示逾期天数」。此分支恰好只覆盖「进度已达已完工/已竣工、
                 # 但台账未登记竣工验收日」的节点（非竣工类若逾期必然带 due_date → eff 非空），
                 # 故一律显示「天数不详」，既不猜天数、也不再兜一句含糊的「按项目进度视为已到期」。
@@ -213,7 +213,7 @@ def backup_ledger(today: date) -> Path | None:
     return out
 
 
-# 2026-11-16：合并规则收敛到 ledger.merge_ledgers（此处原有一份完全相同的实现）。
+# 合并规则收敛到 ledger.merge_ledgers（此处原有一份完全相同的实现）。
 _merge_ledgers = merge_ledgers
 
 
@@ -260,7 +260,7 @@ def main() -> int:
 
     backup_ledger(today)
 
-    # 2026-11-27：**不再逐池写回状态**。原来这里是
+    # **不再逐池写回状态**。原来这里是
     #     for sub, d in scoped: before=…; run_daily_check(sub,…); if changed: save_receivables(sub, d)
     # 删掉的理由有两条：① 节点 status 已是派生值（`ledger.node_status` 现算），写库等于造
     # 第二个事实源，且「不跑巡检就停在旧状态」（实测 51/500 个节点错）；② 那段是**整表覆写**，

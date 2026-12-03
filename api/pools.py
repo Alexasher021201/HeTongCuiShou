@@ -58,7 +58,7 @@ def api_pool_save(data: dict) -> dict:
     try:
         if key:
             k = _norm_pool(key)
-            # 2026-11-27：`_norm_pool` 会把任何认不出的值归一到 `ledger`。改名场景下
+            # `_norm_pool` 会把任何认不出的值归一到 `ledger`。改名场景下
             # 传错 key 就会把**别的池**改名（实测把「金泽池」改成「验收导入池」）。
             # 改名必须严格按原值命中，与 api_pool_del 的口径保持一致。
             if k != key:
@@ -91,7 +91,7 @@ def api_pool_save(data: dict) -> dict:
         if "uk_pool_name" in msg or "Duplicate entry" in msg:
             return {"ok": False, "error": f"本企业已有叫「{name}」的池，换个名字"}
         return {"ok": False, "error": f"保存池失败：{msg}"}
-    # 2026-11-27：新池不再建 `lib` 记录、也不建磁盘目录。
+    # 新池不再建 `lib` 记录、也不建磁盘目录。
     # 原来这两步是「让登记/节点/编辑找得到容器」的必要动作；库下线后容器就是 pool 表那一行，
     # 数据直接写 `contract.pool_key = k`，磁盘目录与读写无关。
     _pool_label_clear()          # 新池也要让 _pool_label 能查到
@@ -167,7 +167,7 @@ def api_pool_del(data: dict) -> dict:
         with repo_db.db.tx() as conn:
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM pool WHERE pool_key=%s AND company_id=%s", (k, cid))
-                # 2026-11-27：lib 表已下线，原来靠 `fk_hm_lib` / `fk_ext_lib` 的 CASCADE
+                # lib 表已下线，原来靠 `fk_hm_lib` / `fk_ext_lib` 的 CASCADE
                 # 顺手清掉表头字典与扩展列，现在必须在这里显式清 —— 否则池删了、
                 # 字典留着，将来再建同名池会「继承」上一个池的列名。
                 cur.execute("DELETE FROM header_map WHERE pool_key=%s AND company_id=%s", (k, cid))
@@ -191,11 +191,11 @@ def api_pool_contracts(q: dict | None = None) -> dict:
     d = POOL_DIR
     led = L.load_ledger(d)
     today = date.today()
-    # 2026-11-10 隔离补漏：原来返回池内全部合同 —— 龙岗经理能看到光明、大鹏…
+    # 隔离补漏：原来返回池内全部合同 —— 龙岗经理能看到光明、大鹏…
     _vis = _visible_cids()
     return {"contracts": [contract_brief(led, cfg, c, today)
                           for c in sorted(led.contracts, key=_row_sort_key)
                           if _vis is None or c.contract_id in _vis],
             "extra_cols": _ext_cols_live("contracts", d),
-            # 2026-10-23：表格展示列 = 本池源表表头
+            # 表格展示列 = 本池源表表头
             "columns": _ledger_columns_all(d)}

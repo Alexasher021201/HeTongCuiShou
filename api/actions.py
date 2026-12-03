@@ -57,7 +57,7 @@ def api_append_action(data: dict) -> dict:
         return {"ok": False, "error": "合同不能为空：请先在「合同」下拉里选择一个合同。"}
     if not atype:
         return {"ok": False, "error": "动作类型不能为空。"}
-    # 2026-10-26 验收发现：这里用 `_pool_dir(pool)`，合同在库里就报「合同不存在: 1」。
+    # 验收发现：这里用 `_pool_dir(pool)`，合同在库里就报「合同不存在: 1」。
     # 改为按合同反查所在目录（选了库用库，没选库就在池根+各库中找）。
     _act_dir = _pool_dir(pool)
     deny = _guard_contract_write(cid, _act_dir, "登记动作")
@@ -88,10 +88,10 @@ def api_append_action(data: dict) -> dict:
                              statute_interrupt=bool(data.get("interrupt")),
                              confirmed_by=data.get("confirmed_by") or None,
                              note=str(data.get("note", "")),
-                             # 2026-11-20：带上内部主键 —— 存储层按编号找合同时，
+                             # 带上内部主键 —— 存储层按编号找合同时，
                              # 同编号（两池各一份 / 跨企业撞号）会静默挂到另一份合同上。
                              contract_ref=int(getattr(_contract, "id", 0) or 0))
-        # 2026-10-26：写进**合同所在目录**（池根写、库里读会导致动作日志看不见）
+        # 写进**合同所在目录**（池根写、库里读会导致动作日志看不见）
         aid = append_action(rec, _act_dir)
         return {"ok": True, "action_id": aid, "pool": pool}
     except DuplicateActionError as e:
@@ -118,7 +118,7 @@ def api_action_delete(data: dict) -> dict:
     led = _load_pool_ledger(pool)
     hit = next((a for a in led.actions if a.action_id == aid), None)
     if hit is None:
-        # 2026-11-20 修：库模式下池根恒 0 行，原来这里直接「动作不存在」——
+        # 库模式下池根恒 0 行，原来这里直接「动作不存在」——
         # 删除功能其实一直是坏的（下面按池根读 actions 也是 0 行，两道都错）。
         # 与登记动作同一个解法：整个池的视图要逐个库找，找到再按合同反查目录。
         for _ld in L.lib_dirs(pdir):
@@ -133,7 +133,7 @@ def api_action_delete(data: dict) -> dict:
         return {"ok": False, "error": f"动作不存在：{aid}"}
     pdir = _pool_dir(pool)
 
-    # 2026-10-23：删动作也要判权，否则项目负责人能删掉别人合同的催收留痕
+    # 删动作也要判权，否则项目负责人能删掉别人合同的催收留痕
     deny = _guard_contract_write(hit.contract_id, pdir, "删除动作")
     if deny:
         return deny
@@ -150,7 +150,7 @@ def api_action_delete(data: dict) -> dict:
     # 用合同维度而不是库维度 —— 库维度有「本次行数 ≥ 现有行数」的护栏，删一条永远过不去。
     _ref = int(getattr(hit, "contract_ref", 0) or 0)
     if not _ref:
-        # 2026-11-21：老数据 contract_ref=0 的行走不了「按 contract_refs 差集」删除
+        # 老数据 contract_ref=0 的行走不了「按 contract_refs 差集」删除
         # （repo 层 _refs_scope 会过滤掉 0，差集不执行 → 删不掉）。
         # 这类行当前库里 0 条，纯隐患。这里用 action_id + contract_id 精确删单行兜底，
         # 绝不碰同合同其它动作（铁律：写路径不能整表写回可见行）。
@@ -179,12 +179,12 @@ def _api_actions(q: dict) -> dict:
     led = _load_pool_ledger(q.get("pool"))
     cid = q.get("contract", "")
     acts = [a for a in led.actions if not cid or a.contract_id == cid]
-    # 2026-10-23：动作流水按身份过滤 —— 否则项目负责人能看到别人合同的催收备注与金额
-    # 2026-11-20：**按合同主键裁，不按编号**。原实现 `a.contract_id in _vis` 在两池/跨企业
+    # 动作流水按身份过滤 —— 否则项目负责人能看到别人合同的催收备注与金额
+    # **按合同主键裁，不按编号**。原实现 `a.contract_id in _vis` 在两池/跨企业
     # 同编号时把别人的动作流水留了下来（实测 A 企业片区经理看到 B 企业 3 条）。
     _vis = _visible_cids()
     if _vis is not None:
-        # 2026-11-20：**按合同主键裁，不按编号**。原实现 `a.contract_id in _vis` 在两池/跨企业
+        # **按合同主键裁，不按编号**。原实现 `a.contract_id in _vis` 在两池/跨企业
         # 同编号时把别人的动作流水留了下来（实测 A 企业片区经理看到 B 企业 3 条）。
         acts = [a for a in acts if _sub_visible(a, _vis, _visible_refs())]
     # ⚠️ 2026-10-19 第三十轮：「时效」列要显示**表单里选的那个是/否**（statute_interrupt 原值），

@@ -40,14 +40,14 @@ def api_drafts(cid: str | None = None) -> list[dict]:
     「生成日期」、vN 是当天第几份，跨日混排时按名字排会乱（v10 会排到 v2 前面）。
     mtime 相同时按 合同号 → 文件名 兜底，保证顺序稳定可复现。
     """
-    # 2026-11-10 用户口径：片区经理/项目负责人**看不到文书工作台**（整页隐藏），
+    # 用户口径：片区经理/项目负责人**看不到文书工作台**（整页隐藏），
     # 接口层也一并拒绝 —— 否则直连 /api/drafts 还能把草稿清单捞出来。
     _me = auth.get_request_user() or {}
     if _me.get("role") in (U.ROLE_ZONE, U.ROLE_CLERK):
         return []      # 片区经理 / 项目负责人：整页不显示，接口也不给数据
     base = ROOT / "文书草稿"
     rows = []
-    # 2026-11-10 跨企业补漏：草稿是磁盘文件、没有企业字段 —— 原来企业B 能列出金泽全部草稿。
+    # 跨企业补漏：草稿是磁盘文件、没有企业字段 —— 原来企业B 能列出金泽全部草稿。
     # 用「可见合同集合」做交集：草稿目录名就是合同号，看不见的合同，草稿也当不存在。
     _vis_dr = _visible_cids()
     if base.exists():
@@ -69,7 +69,7 @@ def api_drafts(cid: str | None = None) -> list[dict]:
 
 
 def api_read_draft(rel: str) -> dict:
-    # 2026-11-10：列表已经对片区/项目负责人关了，正文却没关 —— 拿到 path 就能读。
+    # 列表已经对片区/项目负责人关了，正文却没关 —— 拿到 path 就能读。
     _me = auth.get_request_user() or {}
     if _me.get("role") in (U.ROLE_ZONE, U.ROLE_CLERK):
         return {"ok": False, "error": "当前身份未开通文书工作台"}
@@ -81,7 +81,7 @@ def api_read_draft(rel: str) -> dict:
         return {"ok": False, "error": "草稿不存在"}
     if not p.exists():
         return {"ok": False, "error": "文件不存在"}
-    # 2026-11-27：正文只给 token 版（锁字段的真实值不进正文），真实值单独返回给前端渲染。
+    # 正文只给 token 版（锁字段的真实值不进正文），真实值单独返回给前端渲染。
     # 旧草稿（明文编号 / 明文附注）在这里一次性转 token，不写盘，保存时才落盘。
     fields, body = _draft_normalize(p.read_text(encoding="utf-8"))
     return {"ok": True, "content": body, "fields": fields,
@@ -104,7 +104,7 @@ def _draft_path_or_none(rel: str):
 # 文书里的**锁字段**：合同编号、逾期附注。
 # 两个都是系统按台账算出来/填进来的，不是给人改的字；界面上标灰，正文里只留占位符。
 #
-# 2026-11-27 三次重做（用户原话：「凡是备注和标灰的都是不能编辑复制的…搞个不可编辑复制
+# 三次重做（用户原话：「凡是备注和标灰的都是不能编辑复制的…搞个不可编辑复制
 # 字段然后把这些放进去不就好了」）。前两版的病根都是一样的：**按文本锚点去挑、保存时再
 # 拒绝**，等于「可改不可存」。模板 A 里压根没有 `【逾期附注】` 那一行，锚点集合为空 →
 # 整份草稿零保护，用户把 `（合同编号：CY-2023-LG-BL-002）` 删掉也能存（11-27 11:36 实例）。
@@ -204,7 +204,7 @@ CFG_FILE = RUNTIME / "config.json"
 
 # 我方信息（文书工作台那一行：公司全称 / 联系人 / 电话）
 #
-# 2026-11-26 用户口径（分两步定案）：
+# 用户口径（分两步定案）：
 #   ① 上午「分区模板作废、不要专属字样」→ 档位不再决定模板；
 #   ② 中午「干脆连档位也不要，自己手输公司名，存进下拉栏，右边一个叉能删，每个账号各存各的」。
 # 于是整个「公司档位」概念删除（company_preset / dir / label / 固定全称回填 全部作废），
@@ -226,7 +226,7 @@ KNOWN_COMPANIES = [
 DEFAULT_CFG = {
     # 默认走腾讯云 TokenHub：网关地址与模型名必须配套。地址带全路径 /chat/completions
     # 与设置页显示一致 —— _normalize_base() 会自动剥掉再拼，不会重复拼接导致 404。
-    # 2026-11-25 用户报「AI 正文为空」后重定口径：
+    # 用户报「AI 正文为空」后重定口径：
     #   · max_tokens 4096 → 8192：推理模型的思考与正文**共用**这一个预算，4096 在
     #     复杂问题下会被思考吃光（实测 reasoning=4096 / 正文 0 字），8192 才留出正文空间。
     #   · thinking=False：问答默认**关思考**。实测同题开思考 27s、正文 0 字；关思考 6.4s、
@@ -239,7 +239,7 @@ DEFAULT_CFG = {
     "workbuddy": {"endpoint": "", "api_key": "", "model": "workbuddy-chat",
                   "auth_style": "bearer", "enabled": False, "timeout": 180},
     "ima": {"client_id": "", "api_key": ""},
-    # 2026-11-28：AI 行为参数（原来写死在代码里，用户要求设置页补齐「必须有」的字段）。
+    # AI 行为参数（原来写死在代码里，用户要求设置页补齐「必须有」的字段）。
     #   timeout  = 单次模型请求超时（秒），慢网络下要能放宽；
     #   top_k    = 每次问答注入的检索片段数，越大越全但越费 token；
     #   history  = 带多少条历史消息（约 2 条 = 1 轮）。
@@ -307,7 +307,7 @@ def load_cfg() -> dict:
     # 环境变量兜底
     if not cfg["deepseek"]["api_key"] and os.environ.get("DEEPSEEK_API_KEY"):
         cfg["deepseek"]["api_key"] = os.environ["DEEPSEEK_API_KEY"]
-    # 2026-11-25 一次性迁移：max_tokens 4096 → 8192。
+    # 一次性迁移：max_tokens 4096 → 8192。
     # 🚨 只改 DEFAULT_CFG 是不够的 —— save_cfg 会把**整份默认值**一起落盘，所以只要用户在
     #    设置页点过一次保存，config.json 里就明明白白写着 "max_tokens": 4096（本地和线上都是）。
     #    这里只搬"恰好等于旧默认 4096 且没搬过"的配置；搬过打标记，
@@ -359,7 +359,7 @@ def _resolve_template(tpl: str) -> dict:
 
 
 def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> dict:
-    # 2026-11-25：按**内部主键**取合同与节点，不再只按编号。
+    # 按**内部主键**取合同与节点，不再只按编号。
     # 两池同编号 250 组（实测每组节点数与已收目前完全相同，所以过去没出错）；
     # 但只要某一池单独改过一份，按编号取就会把另一份的金额/节点填进文书。
     # `ref` 缺失（老调用点、库外数据）才回落到编号，行为与改前一致。
@@ -368,7 +368,7 @@ def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> d
     if c is None:
         c = led.contract(cid)
     _r = _ref_int(getattr(c, "id", 0))
-    # 2026-11-26：`nodes` = 全部节点（金额必须用它，contract_money 要认导入侧已收）；
+    # `nodes` = 全部节点（金额必须用它，contract_money 要认导入侧已收）；
     # `eff` = 算数的节点（排除「合同款」汇总）—— 逾期判定与起算日只能用 eff，
     # 否则拆过节点后，汇总节点那份整额未付会被当成又一笔逾期，函里的金额直接翻倍。
     nodes = led.nodes_of_ref(_r) if _r else led.nodes_of(cid)
@@ -380,12 +380,12 @@ def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> d
     # 现在与 /api/contracts 同源（contract_brief 的 unpaid）。
     # 口径与 contract_brief 完全一致：晨越合同金额 − 已收；晨越为空用实际合同额；
     # 两个都空才回落到节点未付。（这里不调 brief，避免配置对象不同导致结果不同）
-    # 2026-11-09 口径变更：基数改为实际合同额优先（与 contract_brief 一致，晨越只兜底）
-    # 2026-11-25 收口：**不再自己算**，调 `ledger.contract_money`。原来这份实现与台账差两处
+    # 口径变更：基数改为实际合同额优先（与 contract_brief 一致，晨越只兜底）
+    # 收口：**不再自己算**，调 `ledger.contract_money`。原来这份实现与台账差两处
     # （不排除质保金已收、不区分手工/导入节点），两池数据一旦不同步就会写出金额不一样的函。
     _money = L.contract_money(c, nodes)
     unpaid = _money["unpaid"]
-    # 2026-11-26：文书的「逾期天数」与页面**同一口径**（状态机；满两年按届满日算），
+    # 文书的「逾期天数」与页面**同一口径**（状态机；满两年按届满日算），
     # 不再用节点级「竣工日至今」。节点级天数仍保留给利息与账龄（钱确实欠了那么久）。
     _ovd_st, _ovd_reason, _ovd_days = _overdue_status(c, eff, unpaid, _money["base"], today)
     if _ovd_days is not None:
@@ -394,7 +394,7 @@ def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> d
         _days_txt = "天数不详"
     else:
         _days_txt = "0"
-    # 2026-11-26 17:50 用户口径（把上一版的写法改回来）：对外文书写**竣工日**（真实付款义务日），
+    # 17:50 用户口径（把上一版的写法改回来）：对外文书写**竣工日**（真实付款义务日），
     # 不把「应付款日」写成届满日 —— 写届满日等于对对方自认付款义务推迟两年，法律上不利。
     # 届满这件事放进括号备注：`竣工日 2021-05-21（保修金延期两年，逾期 1285 天）`，
     # 读者用「竣工日 + 2 年」能自己核对上，日期与天数依然自洽，且不用改模板结构。
@@ -429,7 +429,7 @@ def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> d
     interest = sum((compute_overdue_interest(n.unpaid, _eff_due(n), today,
                                              rule_from_config(icfg, c))
                     for n in od if _eff_due(n) is not None), Decimal("0"))
-    # 2026-11-26 收口：函里的「未付金额」= 合同级 unpaid（`contract_money`），**不再用逾期节点求和**。
+    # 收口：函里的「未付金额」= 合同级 unpaid（`contract_money`），**不再用逾期节点求和**。
     # 旧写法 `sum(od 节点未付)` 有两个毛病，都实测过：
     #   ① 没拆过节点的合同：汇总「合同款」节点本身就是全款 → 拆一个明细后它与明细相加，金额翻倍；
     #   ② 只算 effective 明细节点 → 明细只有 10 元时，44 万的欠款被写成 10 元（少算）。
@@ -442,7 +442,7 @@ def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> d
     first = od[0] if od else (nodes[0] if nodes else None)
     deadline = today + timedelta(days=15)
     ic = (c.interest_clause or "").strip()
-    # 2026-10-15 用户口径：暂不计利息（config.yaml interest.enabled=false）——
+    # 用户口径：暂不计利息（config.yaml interest.enabled=false）——
     # 对外文书里不能主张一份并不存在的利息，所以口径写「暂不计利息」，利息累计 0.00、本息合计=未付。
     _interest_off = str((icfg or {}).get("enabled", True)).strip().lower() in ("false", "0", "no", "off")
     if _interest_off:
@@ -462,7 +462,7 @@ def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> d
     # 未编号合同（登记时编号留空 → 档案键即项目名称）在文书里**不显示编号**：
     # 既不把「项目名称」当编号塞进对外文书，也不留一个空的「（合同编号：）」看起来像渲染坏了
     # —— 走台账既有约定：缺项一律用「＿＿＿＿」占位，等人工填。
-    # 2026-10-15 用户口径：文书正文里的合同编号跟界面同一口径，写**显示编号**（CY-0007 → 7），
+    # 用户口径：文书正文里的合同编号跟界面同一口径，写**显示编号**（CY-0007 → 7），
     # 不把内部档案键甩到对外文书上（正文一律写显示编号）。
     _cid_show = BLANK if str(c.contract_id) == _safe_name(c.name) else disp_contract_no(c.contract_id)
     m = {"合同编号": _cid_show, "项目名称": c.name, "对方名称": c.counterparty,
@@ -477,7 +477,7 @@ def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> d
          "验收合格日": c.acceptance_date.isoformat() if c.acceptance_date else BLANK,
          "约定付款期限": f"{c.pay_term_days} 日" if c.pay_term_days else BLANK,
          "应付款日": (_eff_due(first).isoformat() if first and _eff_due(first) else BLANK),
-         # 2026-11-26 17:50：`应付款日` 恢复为**真实竣工日**（上一版曾写成届满日，已改回）。
+         # 17:50：`应付款日` 恢复为**真实竣工日**（上一版曾写成届满日，已改回）。
          # 届满信息不塞进日期字段，改由 `逾期附注` 表达：
          #   「保修金延期两年，逾期 1285 天」 / 「逾期 300 天」 / 「逾期天数不详」
          # 模板 B/C 用它填括号，正文形如：竣工日 2021-05-21（保修金延期两年，逾期 1285 天）。
@@ -485,7 +485,7 @@ def _fill_map(led, cfg_app: dict, cid: str, today: date, icfg: dict, ref=0) -> d
          "原应付款日": (_eff_due(first).isoformat() if first and _eff_due(first) else BLANK),
          "应付清之日": (_settle_due.isoformat() if _settle_due else BLANK),
          "逾期附注": _attach_note,
-         # 2026-11-26：与台账/待办同一口径（状态机天数），不再用节点级「竣工日至今」
+         # 与台账/待办同一口径（状态机天数），不再用节点级「竣工日至今」
          "逾期天数": _days_txt,
          "未付金额": f"{unpaid:.2f}",
          "利息口径": interest_desc,
@@ -513,7 +513,7 @@ _PH_ALIASES = {
     "acceptance_date": "验收合格日", "pay_term_statement": "约定付款期限",
     "unpaid_amount": "未付金额", "unpaid": "未付金额", "desc": "项目名称",
     "overdue_days": "逾期天数", "due_date": "应付款日",
-    # 2026-11-26：「竣工日 + 括号备注」的完整说法，模板 B/C 用它，避免再把届满日塞进日期字段
+    # 「竣工日 + 括号备注」的完整说法，模板 B/C 用它，避免再把届满日塞进日期字段
     "overdue_note": "逾期附注", "due_note": "逾期附注",
     "interest_clause": "利息口径", "interest_accrued": "利息累计", "interest": "利息累计",
     "today": "今日", "deadline_workdays": "限期日", "deadline": "限期日",
@@ -567,7 +567,7 @@ def api_draft(data: dict) -> dict:
     返回值里保留 `pass` / `problems` 两个字段（恒为 True / []），免得外部调用方（MCP 连接器等）读崩。
     """
     cid = data.get("contract_id", "")
-    # 2026-11-25：前端把 contract.id 一并传上来（两池同编号，按编号会取到另一池那份）。
+    # 前端把 contract.id 一并传上来（两池同编号，按编号会取到另一池那份）。
     ref = _ref_int(data.get("contract_ref"))
     _deny = _ensure_contract_visible(str(cid or ""), ref)
     if _deny:
@@ -575,17 +575,17 @@ def api_draft(data: dict) -> dict:
     tpl = data.get("template", "A_催款函")
     if tpl not in TEMPLATE_FILES:
         return {"ok": False, "error": f"未知模板: {tpl}"}
-    # 2026-11-26：我方信息按账号取 —— 落款必须是**点生成草稿这个人**自己填的那份，
+    # 我方信息按账号取 —— 落款必须是**点生成草稿这个人**自己填的那份，
     # 不能是隔壁同事上次保存的。名单第一条 = 最近使用 = 当前生效。
     app_cfg = app_of(repo.current_session().user_id)
-    # 2026-11-26：模板只有一套，/_resolve_template(tpl) 不再吃 company_preset。
+    # 模板只有一套，/_resolve_template(tpl) 不再吃 company_preset。
     res = _resolve_template(tpl)
     if not res["ok"]:
         return {"ok": False, "error": res["error"]}
     extra = {"company_name": app_cfg.get("company_name", "")}
     cfg, led = _load_all()
     today = date.today()
-    # 2026-11-25：先按内部主键定位（精确到一份），拿不到再按编号回落。
+    # 先按内部主键定位（精确到一份），拿不到再按编号回落。
     c = led.contract_by_id(ref) if ref else None
     if c is None:
         try:
@@ -609,7 +609,7 @@ def api_draft(data: dict) -> dict:
     # 添加模板外的逾期利息段。故模板类文书不再交由模型生成骨架，直接以模板原文填充。
     # 模型仍保留在对话/问答场景（见 api_chat）。
     tpl_text = res["path"].read_text(encoding="utf-8")
-    # 2026-11-27：**锁字段**（合同编号 / 逾期附注）不参与填充 —— 真实值不进正文，也就进不了
+    # **锁字段**（合同编号 / 逾期附注）不参与填充 —— 真实值不进正文，也就进不了
     # 编辑框。`_fill_map` 仍照常算出它们（口径唯一来源），只是填充时跳过，值落文件头。
     # 编号为空（未编号合同 → BLANK 空位）时不跳，照常填成 ＿＿＿＿ 让人工补。
     note = str(mapping.get("逾期附注") or "")
@@ -626,7 +626,7 @@ def api_draft(data: dict) -> dict:
     degraded = False
 
     # 直接落盘（门禁已删：不再校验金额出处 / 红线词 / 要素齐全性）
-    # 2026-11-13：目录名必须走 _draft_dir_for（消毒 + 必须落在 文书草稿/ 内），不再拼裸 cid。
+    # 目录名必须走 _draft_dir_for（消毒 + 必须落在 文书草稿/ 内），不再拼裸 cid。
     out_dir = _draft_dir_for(cid)
     if out_dir is None:
         return {"ok": False, "error": "合同编号非法，草稿未落盘"}
@@ -723,7 +723,7 @@ def api_draft_save(data: dict) -> dict:
     tpl = str(data.get("template") or "").strip()
     if not cid or tpl not in TEMPLATE_FILES:
         return {"ok": False, "error": "缺合同编号或模板名，无法另存草稿"}
-    # 2026-11-13：与 api_draft 同一道闸 —— 消毒 + 必须落在 文书草稿/ 内；
+    # 与 api_draft 同一道闸 —— 消毒 + 必须落在 文书草稿/ 内；
     # `_safe_name` 会把 `..`/分隔符处理掉，解析后仍越界就拒绝（不再只看 isalnum）。
     out_dir = _draft_dir_for(cid)
     if out_dir is None:

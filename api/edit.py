@@ -195,7 +195,7 @@ def _edit_resolve(cid: str, path: Path, pool: bool = False) -> str | None:
         db = _read_csv_dicts(path)
     except Exception:
         return None
-    hit_func = _alias_hit      # 2026-11-28：两池编号体系统一，别名反推共用一套
+    hit_func = _alias_hit      # 两池编号体系统一，别名反推共用一套
     return hit_func(cid, (r.get("contract_id", "") for r in db))
 
 
@@ -215,11 +215,11 @@ def _edit_fields_for_contract(cid: str, path: Path, pool: bool = False) -> tuple
         db = _read_csv_dicts(path)
     except Exception:
         return list(EDITABLE_COLS), {}
-    hmap = _load_header_map(Path(path).parent)   # 2026-10-23：快照按本池读
-    # 2026-10-23 用户口径：「无需兜底……我要的是纯净式映射栏」。
+    hmap = _load_header_map(Path(path).parent)   # 快照按本池读
+    # 用户口径：「无需兜底……我要的是纯净式映射栏」。
     # 纯映射：映射到过的标准列才露，没导入就是空；不退化全量、不强制塞 name。
     fields = [c for c in EDITABLE_COLS if c in hmap]
-    hit_func = _alias_hit      # 2026-11-28：两池编号体系统一，别名反推共用一套
+    hit_func = _alias_hit      # 两池编号体系统一，别名反推共用一套
     hit = hit_func(cid, (r.get("contract_id", "") for r in db))
     row = next((r for r in db if str(r.get("contract_id", "")) == hit), None) if hit else None
     if row is None:
@@ -287,7 +287,7 @@ def _norm_edit_value(field: str, raw: str) -> tuple[str, str | None, str | None,
        只对 `_text_ok()` 登记的列生效；其余列（系统算出来的）维持原来的拒写。
     """
     v = str(raw or "").strip()
-    # 2026-11-23：片区改为动态字典。占位写法（`/`、`-`、`无`…）归一成「无片区」，
+    # 片区改为动态字典。占位写法（`/`、`-`、`无`…）归一成「无片区」，
     # 其余**原样接受** —— 合法值就是合同数据里出现过的值，没有固定清单可对照。
     # 界面是可填下拉（候选来自 `_zone_values()`），手输新值就等于新建一个片区。
     if field == "zone":
@@ -311,7 +311,7 @@ def _norm_edit_value(field: str, raw: str) -> tuple[str, str | None, str | None,
             return str(int(Decimal(_num_norm(v) or "0"))), v, None, None
         except Exception:
             return "", None, None, f"「{EDIT_COL_CN.get(field, field)}」必须为整数：{v}"
-    # 2026-10-26：比率列走 `_rate_norm`（与导入同一入口），界面填 85 / 85% / 0.85 都收敛成 0.85。
+    # 比率列走 `_rate_norm`（与导入同一入口），界面填 85 / 85% / 0.85 都收敛成 0.85。
     if field in _RATE_COLS:
         if not v:
             return "", "", None, None
@@ -353,15 +353,15 @@ def _apply_edit_row(data: dict, ledger_dir: Path, pool: bool = False) -> dict:
     changes = data.get("changes") or {}
     if not isinstance(changes, dict):
         return {"ok": False, "error": "changes 必须是 {栏名: 值} 对象"}
-    # 2026-10-23：写之前先判权限（读已过滤，但写必须显式拦 —— 否则能改看不见的行）
+    # 写之前先判权限（读已过滤，但写必须显式拦 —— 否则能改看不见的行）
     deny = _guard_contract_write(cid, Path(ledger_dir), "修改")
     if deny:
         return deny
     path = Path(ledger_dir) / "contracts.csv"
-    # 2026-11-10：同上 —— 库模式下没有 CSV，这个判断会让「改字段」整条功能不可用。
-    hit_func = _alias_hit      # 2026-11-28：两池编号体系统一，别名反推共用一套
+    # 同上 —— 库模式下没有 CSV，这个判断会让「改字段」整条功能不可用。
+    hit_func = _alias_hit      # 两池编号体系统一，别名反推共用一套
     applied: dict[str, str] = {}
-    # 2026-11-12：顺手把**改动前的值**也带回去（用于操作日志的「原值 → 新值」）。
+    # 顺手把**改动前的值**也带回去（用于操作日志的「原值 → 新值」）。
     # 这里本来就要逐字段比对 `tgt.get(k)`，旧值现成的，不额外查库、不改任何业务逻辑。
     before: dict[str, str] = {}
     notes: list[str] = []
@@ -373,7 +373,7 @@ def _apply_edit_row(data: dict, ledger_dir: Path, pool: bool = False) -> dict:
             return {"ok": False, "error": f"合同不存在: {cid}"}
         tgt = next(r for r in rows if str(r.get("contract_id", "")) == hit)
         for k, raw in changes.items():
-            # 2026-10-20：动态列也纳入可写回范围（原样文本落盘，不做金额/日期归一化）
+            # 动态列也纳入可写回范围（原样文本落盘，不做金额/日期归一化）
             if k in ext_ok:
                 val = str(raw or "").strip()
                 old = str(tgt.get(k, "") or "")
@@ -393,7 +393,7 @@ def _apply_edit_row(data: dict, ledger_dir: Path, pool: bool = False) -> dict:
             val, rawv, note, err = _norm_edit_value(k, raw)
             if err:
                 return {"ok": False, "error": err}
-            # 2026-11-21：文字格要把原文一起落盘（`amount_raw` 这类列），
+            # 文字格要把原文一起落盘（`amount_raw` 这类列），
             # 否则数值列留空之后，界面上就只剩一片空白 —— 用户敲的字等于白敲。
             import repo_db as _rdb
             raw_key = _rdb.CONTRACT_RAW.get(k, "")
@@ -429,7 +429,7 @@ def _edit_field_set(data: dict, ledger_dir: Path, pool: bool = False) -> dict:
     return {"ok": True, "contract_id": real_cid, "fields": fields,
             "labels": {f: EDIT_COL_CN.get(f, f) for f in fields},
             "values": values,
-            # 2026-10-17 用户口径：**只有「项目名称」栏**带搜索 + ▾ 二级菜单（选项目 → 其余栏自动同步）；
+            # 用户口径：**只有「项目名称」栏**带搜索 + ▾ 二级菜单（选项目 → 其余栏自动同步）；
             #   其余 17 栏一律纯手动输入 → 候选只给 name，省带宽也避免误用。
             "options": _edit_options(ledger_dir, ["name"]),
             # 卡片全量渲染（2026-10-17）：按导入表全量表头给出栏位规格 + 当前值。
@@ -501,7 +501,7 @@ def api_edit_field_set(data: dict) -> dict:
     _deny = _ledger_denied()
     if _deny:
         return _deny
-    # 2026-11-27：库已下线，直接按池定位（旧注释说的"按合同反查所在库"不存在了）
+    # 库已下线，直接按池定位（旧注释说的"按合同反查所在库"不存在了）
     r = _edit_field_set(data, _pool_dir(_norm_pool(data.get("pool"))))
     if r.get("ok"):
         r["extras"] = _edit_extras_main(r["contract_id"])
@@ -515,7 +515,7 @@ def api_edit_row(data: dict) -> dict:
         return _deny
     _pool_now = _norm_pool(data.get("pool"))
     _cid_in = str(data.get("contract_id") or "").strip()
-    # 2026-11-25：改「已回款金额」＝改源数据 → 先预检能不能落地（会写期初明细），
+    # 改「已回款金额」＝改源数据 → 先预检能不能落地（会写期初明细），
     # 落不了就直接拒，别先把 contract.paid_amount 写成脏值。
     _plan_paid = None
     _chg = data.get("changes") or {}
@@ -526,7 +526,7 @@ def api_edit_row(data: dict) -> dict:
             return {"ok": False, "error": _perr}
     r = _apply_edit_row(data, _pool_dir(_pool_now))
     if r.get("ok"):
-        # 2026-11-25：改了金额基数（实际合同额 / 晨越合同额 / 合同额）→ 立刻重算合同 4 个金额列。
+        # 改了金额基数（实际合同额 / 晨越合同额 / 合同额）→ 立刻重算合同 4 个金额列。
         # 原来只写合同列、不重算：台账页是**现算**的所以看着对，但库里 unpaid_* / collect_rate
         # 还是旧值，驾驶舱、导出、AI 读列就跟台账对不上（用户口径「金额修改要同步成功」）。
         # ⚠️ 只动合同级派生值，**节点金额一行不动** —— 已收仍等于各节点已收之和。
@@ -580,7 +580,7 @@ def api_rm_edit_row(data: dict) -> dict:
             return {"ok": False, "error": _perr}
     r = _apply_edit_row(data, _pool_dir("main"), pool=True)
     if r.get("ok"):
-        # 2026-11-25：口径同 api_edit_row（金额基数变了 → 重算 4 列；改了已回款 → 改期初明细）
+        # 口径同 api_edit_row（金额基数变了 → 重算 4 列；改了已回款 → 改期初明细）
         _ap = r.get("applied") or {}
         _cid_now = str(r.get("contract_id") or _cid_in or "")
         _did_paid = False

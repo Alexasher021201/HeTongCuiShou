@@ -148,7 +148,7 @@ def notify_perm_change(user: dict, before: dict | None,
         title = "片区授权已更新"
         body = (f"可见片区：{zone_txt}" if zone_txt else "片区授权已清空，仅可见自己录入的数据")
         kind = KIND_PERM
-    # 2026-11-28 用户口径：权限通知不做跳转 —— 没有「系统与设置」权限的账号
+    # 用户口径：权限通知不做跳转 —— 没有「系统与设置」权限的账号
     # （片区经理/业务员）点过去只会跳空，所以 link 留空，铃铛里只标已读。
     # 只有项目类通知（link="contract:<合同编号>"）才跳，且直接落到那份合同。
     add(uid, title, body, kind=kind, link="", ledger_dir=ledger_dir)

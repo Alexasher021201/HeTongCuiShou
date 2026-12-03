@@ -116,7 +116,7 @@ def _attach_set_column(aid: str, fname: str, ledger_dir=None) -> bool:
     附件列写回必须落在**同一池**的 `actions.csv`，否则晨越池的动作改的是润达池的行（改不到）。"""
     d = Path(ledger_dir) if ledger_dir else L.LEDGER_DIR
     path = d / "actions.csv"
-    # 2026-11-27：库下线后「池根读不到数据、要先反查所在库」整段作废 ——
+    # 库下线后「池根读不到数据、要先反查所在库」整段作废 ——
     # 一个池就是一个容器，path 落在池目录上，读写自然命中本池全部动作。
     hit = False
     with L.ledger_write_lock(d):
@@ -287,13 +287,13 @@ def api_attachment_upload(data: dict) -> dict:
     if hit is None:
         return {"ok": False, "error": f"动作不存在：{aid}"}
     cid = hit.contract_id
-    # 2026-10-23：附件读写都要判权
+    # 附件读写都要判权
     deny = _guard_contract_write(cid, _pool_dir(pool), "上传附件")
     if deny:
         return deny
     names = _attach_names(getattr(hit, "attachment", ""))
 
-    # 2026-10-30：存储走 attach_store（配了 COS 就传桶里，没配就落本地磁盘）
+    # 存储走 attach_store（配了 COS 就传桶里，没配就落本地磁盘）
     saved = attach_store.put(cid, fname, raw, _contract_company_id(cid, pool))
     existed = fname in names                 # 同名 = 覆盖内容（不重复追加）
     if not existed:
@@ -327,7 +327,7 @@ def api_attachment_delete(data: dict) -> dict:
     hit = next((a for a in led.actions if a.action_id == aid), None)
     if hit is None:
         return {"ok": False, "error": f"动作不存在：{aid}"}
-    # 2026-10-23：附件读写都要判权
+    # 附件读写都要判权
     deny = _guard_contract_write(hit.contract_id, _pool_dir(pool), "修改附件")
     if deny:
         return deny
@@ -360,9 +360,9 @@ def api_attachment(q: dict) -> dict:
     hit = next((a for a in led.actions if a.action_id == aid), None)
     if hit is None:
         return {"ok": False, "error": f"动作不存在：{aid}"}
-    # 2026-10-23：附件下载按身份校验 —— 原来只要知道 action_id + 文件名就能下别人的 PDF 凭证。
+    # 附件下载按身份校验 —— 原来只要知道 action_id + 文件名就能下别人的 PDF 凭证。
     # 无权时统一回「不存在」，不暴露「这条动作存在但你没权限」，避免被用来探测。
-    # 2026-11-20：改按动作的 `contract_ref`（合同主键）判，不再按编号 ——
+    # 改按动作的 `contract_ref`（合同主键）判，不再按编号 ——
     # 跨企业同编号时，编号比对会把别人合同的动作当成自己的（与 /api/actions 同一个漏洞）。
     _vis = _visible_cids()
     if _vis is not None and not _sub_visible(hit, _vis, _visible_refs()):
@@ -459,11 +459,11 @@ def api_node_attachment_upload(data: dict) -> dict:
     hit, d = _node_find(pool, cid, nid)
     if hit is None:
         return {"ok": False, "error": f"节点不存在：{cid} / {nid}"}
-    # 2026-10-23：节点凭证读写也要判权
+    # 节点凭证读写也要判权
     deny = _guard_contract_write(cid, d, "上传收款凭证")
     if deny:
         return deny
-    # 2026-10-27 用户口径：「上传 PDF 应该是常驻的，不要等确认收款」
+    # 用户口径：「上传 PDF 应该是常驻的，不要等确认收款」
     # → 未收款节点也允许上传凭证（原门禁已移除）。
 
     names = _attach_names(hit.get(NODE_ATTACH_COL, ""))
@@ -494,7 +494,7 @@ def api_node_attachment_delete(data: dict) -> dict:
     hit, d = _node_find(pool, cid, nid)
     if hit is None:
         return {"ok": False, "error": f"节点不存在：{cid} / {nid}"}
-    # 2026-10-23：凭证删除判权
+    # 凭证删除判权
     deny = _guard_contract_write(cid, d, "删除收款凭证")
     if deny:
         return deny
@@ -507,7 +507,7 @@ def api_node_attachment_delete(data: dict) -> dict:
         removed = _attach_unlink(cid, want)
         names = [n for n in names if n != want]
         _node_attach_set(cid, nid, names, d)
-        # 2026-11-18：云端文件删不掉（密钥无 DeleteObject 权限 → COS 回 403）时，
+        # 云端文件删不掉（密钥无 DeleteObject 权限 → COS 回 403）时，
         # 记录照样摘掉（否则用户永远清不掉传错的文件），但**必须把真相告诉用户**，
         # 不能像以前那样只回 ok 让人以为删干净、桶里却越积越多。
         _w = "" if removed else "台账记录已移除，但云端文件未能删除（存储密钥无删除权限，需管理员处理）"
@@ -527,7 +527,7 @@ def api_node_attachment(q: dict) -> dict:
     hit, _d = _node_find(pool, cid, nid)
     if hit is None:
         return {"ok": False, "error": f"节点不存在：{cid} / {nid}"}
-    # 2026-10-23：凭证下载判权（无权时统一回「不存在」，不暴露存在性）
+    # 凭证下载判权（无权时统一回「不存在」，不暴露存在性）
     _vis = _visible_cids()
     if _vis is not None and str(cid) not in _vis:
         return {"ok": False, "error": f"节点不存在：{cid} / {nid}"}
@@ -540,7 +540,7 @@ def api_node_attachment(q: dict) -> dict:
     if not attach_store.exists(cid, fname, _co):
         return {"ok": False, "error": f"凭证不存在：{fname}"}
     if attach_store.enabled():
-        # 2026-11-18：不再 302 跳 COS（COS 回的 Content-Disposition 是 attachment，
+        # 不再 302 跳 COS（COS 回的 Content-Disposition 是 attachment，
         # 浏览器照样下载）。改成服务端取回字节，由本服务发 inline 头。
         try:
             return {"ok": True, "body": attach_store.fetch(cid, fname, _co),

@@ -21,7 +21,7 @@ from ledger import (Alert, Ledger, MirrorState, contract_money, node_is_overdue,
 from compute import (AGING_ORDER, AGING_UNKNOWN, aging_bucket, compute_overdue_interest,
                      disp_contract_no, rule_from_config, statute_days_remaining)
 
-# 2026-10-15 用户口径：**不要证据专卷目录**（原件在现实里管理，主档数据 + 动作留痕已足够）。
+# 用户口径：**不要证据专卷目录**（原件在现实里管理，主档数据 + 动作留痕已足够）。
 # 因此原「看板4 证据完整度台」连同 EVIDENCE_CATS / _EVIDENCE_KEYWORDS / evidence_grid 一并下线。
 _L1 = {"DEMAND_LETTER", "INVOICE", "VISIT", "LAWYER_LETTER", "INSTALLMENT_AGREEMENT"}
 _L2 = {"COMPLAINT_MIIT", "COMPLAINT_12345", "SUPERVISOR_LETTER", "DC_TOUSU"}
@@ -88,7 +88,7 @@ def _contract_stage(led: Ledger, cid: str, today: date) -> str:
     return "正常履约"
 
 
-# 2026-11-16：规则收敛到 ledger.safe_name（原处另有一份，两份靠注释约定"必须一致"）。
+# 规则收敛到 ledger.safe_name（原处另有一份，两份靠注释约定"必须一致"）。
 _safe_name = safe_name
 
 
@@ -164,7 +164,7 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
     }
 
     # 看板1 今日 Alert 待办
-    # 2026-10-28：**带上项目名称** —— 原来这列只有「116」「136」这种编号，认不出是哪份合同
+    # **带上项目名称** —— 原来这列只有「116」「136」这种编号，认不出是哪份合同
     # （与时效图 Y 轴同一个问题）。名称在生成数据时一并给出，前端不反查。
     _name_of = {c.contract_id: (c.name or "") for c in led.contracts}
     data.alerts = [{"severity": "红" if a.severity == 3 else "黄" if a.severity == 2 else "蓝",
@@ -181,7 +181,7 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
     for c in sorted(led.contracts, key=lambda x: x.contract_id):
         if c.status == "CLOSED":
             continue
-        # 2026-11-26：节点集合走 `effective_nodes`（有明细就排除「合同款」汇总）——
+        # 节点集合走 `effective_nodes`（有明细就排除「合同款」汇总）——
         # 原来这里用全部节点，拆过明细的合同会把汇总节点那份整额未付也算进来。
         overdue = [n for n in led.effective_nodes(c) if node_is_overdue(n, c, today)]
         if not overdue:
@@ -190,18 +190,18 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
                    default=None)
         if base is None:
             continue
-        # 2026-11-26：催收动作按**内部主键**取（`last_interrupt(编号)` 在双池同编号时
+        # 催收动作按**内部主键**取（`last_interrupt(编号)` 在双池同编号时
         # 会把另一份合同的时效中断算进来，起算日一错天数就错）。
         rem = statute_days_remaining(led.last_interrupt_ref(c), base, today,
                                      int(st_cfg.get("years", 3)))
         if rem is None:
             continue
-        # 2026-10-29 用户口径：这张图**只画已经超过时效的**（rem<0），按超期时长分档，
+        # 用户口径：这张图**只画已经超过时效的**（rem<0），按超期时长分档，
         # 不再表达"即将超时"的预警含义；未超期的合同不进这张图（另有告警负责提前预警）。
         if rem >= 0:
             continue
         over = -rem                                    # 已超过 3 年诉讼时效的天数
-        # 2026-11-28 用户口径（第四次修正）：横轴、标签、配色统一改成**扣除保修期 2 年后的
+        # 用户口径（第四次修正）：横轴、标签、配色统一改成**扣除保修期 2 年后的
         # 逾期天数**。之前横轴是「距竣工日（不减两年）」，用户看 764 天会问「逾期时间没减
         # 两年吗」；现在 764 天应显示为「逾期 34 天」。自然年加法，不写死 730 天。
         # 没有竣工验收日的老数据无法扣两年，用 3 年时效超期天数兜底并标「时效已过」。
@@ -220,12 +220,12 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
         # 颜色按「扣掉 2 年后超期多久」分档：越红＝越快过诉讼时效。
         color = "yellow" if after_warranty <= t1 else ("orange" if after_warranty <= t2 else "red")
         data.statute_bars.append({
-            # 2026-11-26：带上内部主键 —— 前端/接口用它去对合同的逾期状态与天数，
+            # 带上内部主键 —— 前端/接口用它去对合同的逾期状态与天数，
             # 不再靠编号反查（两池同编号会拿到另一份）。
             "ref": int(getattr(c, "id", 0) or 0),
             # days = 扣 2 年后的逾期天数（横轴/标签/配色都用它）
             "contract": _disp_cid(c), "days": after_warranty, "color": color, "label": label,
-            # 2026-10-28 用户口径：图上只显示内部编号根本认不出是哪份合同 ——
+            # 用户口径：图上只显示内部编号根本认不出是哪份合同 ——
             # 名字等信息**在生成数据时就一起带上**，前端直接渲染。
             # （原来前端靠 contractLabel 反查 CONTRACTS 建映射，映射一断就只剩编号，实测就是这样。）
             "name": c.name or "",
@@ -249,7 +249,7 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
     interest_sum = Decimal("0")
     total_amt = Decimal("0")
     paid_amt = Decimal("0")
-    # 2026-11-26：遍历「合同 → effective_nodes」而不是全量节点表 —— 原来 `led.contract(n.contract_id)`
+    # 遍历「合同 → effective_nodes」而不是全量节点表 —— 原来 `led.contract(n.contract_id)`
     # 按**编号**找合同，两池同编号时会把 B 的竣工验收日拿来算 A 的账龄（本地 250 组，线上编号唯一
     # 暂不触发）；同时汇总节点「合同款」在有明细时不该再算一遍账龄。
     for c in led.contracts:
@@ -277,18 +277,18 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
     #   修正前网页驾驶舱把这一格写成「逾期未付」、填的却是「全部未回款」（83,044,918.54），
     #   与首页的 18,263,673.49 打对不上 —— 同一个说法两个数，用户报的就是这个。
     #   注意与「未回款」（recovery.unpaid = 全部节点未付，不分逾期）是两个不同指标，别混用。
-    # 2026-11-05：逾期口径改由调用方（server 的 _overdue_status 状态机）传入，保证
+    # 逾期口径改由调用方（server 的 _overdue_status 状态机）传入，保证
     # 「台账逾期状态列」和「驾驶舱逾期未付」永远是同一批合同。
     # 没传（例如命令行单独跑驾驶舱）才回退到老的节点到期日判法。
     if overdue_cids is not None:
         od_cids = set(overdue_cids)
     else:
-        # 2026-11-25：这里原来收的是**编号**，而下面比对用的是 `str(c.id)` —— 命令行单独跑
+        # 这里原来收的是**编号**，而下面比对用的是 `str(c.id)` —— 命令行单独跑
         # 驾驶舱时永远匹配不上，逾期恒为 0。现在与 server 传入的口径一致，都收主键。
         od_cids = {str(int(getattr(c, "id", 0) or 0)) for c in led.contracts
                    if any(node_is_overdue(n, c, today) for n in _nodes_of(led, c))}
 
-    # 2026-11-02 用户口径（原话：「欠款什么的就是以晨越合同金额为准」）：
+    # 用户口径（原话：「欠款什么的就是以晨越合同金额为准」）：
     # 未回款 / 逾期未付一律以**晨越合同金额**为基数，不再用节点金额合计 -
     # （节点金额合计只统计登记过的节点，合同里没有对应节点的钱会漏掉）。
     # 与 contract_brief 的 unpaid 同一套口径，避免驾驶舱和台账两个数。
@@ -298,7 +298,7 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
         except Exception:
             return Decimal("0")
 
-    # 2026-11-25：`_paid_by_cid`（按编号累加已收）和 `_amt` 随 `_unpaid_of` 收口一并删除 ——
+    # `_paid_by_cid`（按编号累加已收）和 `_amt` 随 `_unpaid_of` 收口一并删除 ——
     # 换成 `contract_money(c, _nodes_of(led, c))`。留着的旧实现是按编号归户的，
     # 两池同编号会把两份合同的已收加在一起。
 
@@ -307,19 +307,19 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
         # 那份数就是 /api/contracts 的 contract_brief.unpaid（含"界面新增节点叠加"逻辑）。
         # 驾驶舱自己算会与台账产生偏差（实测首页 8.54M vs 驾驶舱 10.51M，差 200 万）。
         if unpaid_map is not None:
-            # 2026-11-13：按内部主键取。编号可重复，按编号会让两条同号合同互相覆盖
+            # 按内部主键取。编号可重复，按编号会让两条同号合同互相覆盖
             # （实测驾驶舱逾期未付因此多算 900,944.82）。
             v = unpaid_map.get(str(getattr(c, "id", 0)))
             if v is not None:
                 return Decimal(str(v))
         # 兜底（命令行单独跑驾驶舱、没传 map 时）
-        # 2026-11-25 收口：调 `ledger.contract_money`，与台账 / 文书同一实现。
+        # 收口：调 `ledger.contract_money`，与台账 / 文书同一实现。
         # 原来这里自己算一份（且按编号取节点，两池同编号会翻倍），已是三处口径之一。
         return contract_money(c, _nodes_of(led, c))["unpaid"]
 
     _cy_total = sum((_cy(c) for c in led.contracts if _cy(c) > 0), Decimal("0"))
     _cy_unpaid = sum((_unpaid_of(c) for c in led.contracts), Decimal("0"))
-    # 2026-11-13：od_cids 现在是内部 id 集合（编号可重复，不能用来判定归属）
+    # od_cids 现在是内部 id 集合（编号可重复，不能用来判定归属）
     od_unpaid = sum((_unpaid_of(c) for c in led.contracts
                      if str(getattr(c, "id", 0)) in od_cids), Decimal("0"))
 
@@ -338,7 +338,7 @@ def gen_dashboard_snapshot(led: Ledger, alerts: list[Alert],
         health = {}
     # 调用量直接从审计文件读（分级路由中间件 model_router 已随「拦截/脱敏」一并删除）
     calls = tokens_in = tokens_out = 0
-    audit = ROOT / "备份" / "router_audit.jsonl"
+    audit = ROOT / "runtime" / "router_audit.jsonl"
     if audit.exists():
         for line in audit.read_text(encoding="utf-8").splitlines():
             try:

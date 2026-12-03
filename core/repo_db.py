@@ -69,7 +69,7 @@ CONTRACT_COLS = [
     "paid_amount", "amount_orig", "invoice_unpaid", "unpaid_by_contract", "unpaid_by_invest",
     "collect_rate", "collect_rate_actual", "invoice_count", "last_invoice_date", "zone",
     "province", "city", "district",
-    # 2026-11-16：owner 已从表和代码里删除（负责人功能 11-10 就下掉了）。
+    # owner 已从表和代码里删除（负责人功能 11-10 就下掉了）。
     # 留着会让 SELECT 去取一个不存在的列 → 整张合同表读不出行 → 首页报「合同不存在」。
     "company_id",
 ]
@@ -110,7 +110,7 @@ TEXT_OK_COLS = set(CONTRACT_RAW)
 
 NODE_COLS = ["node_id", "contract_id", "desc", "amount", "due_date", "invoice_no",
              "request_date", "status", "paid_amount", "paid_attachment", "source"]
-# 2026-11-13：contract_ref 是**内部主键**，不是业务列 —— 不落 CSV 表头、不进 extra JSON，
+# contract_ref 是**内部主键**，不是业务列 —— 不落 CSV 表头、不进 extra JSON，
 # 只在库模式读写时携带（编号允许重复，节点必须靠它定位到哪一份合同）。
 NODE_EXTRA_SKIP = set(NODE_COLS) | {"contract_ref"}
 
@@ -240,7 +240,7 @@ def read(path: Path, table: str) -> list[dict]:
     if table == "company_requests":
         return _read_simple("company_request", CO_REQUEST_COLS)
     pool = pool_of(path)
-    # 2026-11-27：池根不再返回空。库概念下线后「池」就是唯一容器，
+    # 池根不再返回空。库概念下线后「池」就是唯一容器，
     # 原来那条「池根 == 空表、调用方拿池根+各库相加」的语义随之作废。
     if table == "contracts":
         return _read_contracts(pool)
@@ -256,7 +256,7 @@ def _read_contracts(pool: str) -> list[dict]:
     # 原文列不在 CONTRACT_COLS 里（它不是业务字段，只是「显示回落」的备胎），
     # 统一按 CONTRACT_RAW 一张表选出来，避免每加一个字段就来这里补一句。
     sel_raw = ", ".join(f"c.`{c}`" for c in CONTRACT_RAW.values())
-    # 2026-11-27：不再 JOIN lib。作用域直接是 c.pool_key（动态列 xN 编号与池一一对应，
+    # 不再 JOIN lib。作用域直接是 c.pool_key（动态列 xN 编号与池一一对应，
     # 换成池作用域后编号含义不变，extra 不需要迁移）。
     sql = (f"SELECT {sel}, {sel_raw}, c.extra, c.pool_key "
            f"FROM contract c WHERE c.pool_key=%s ORDER BY c.id")
@@ -266,7 +266,7 @@ def _read_contracts(pool: str) -> list[dict]:
         for c in CONTRACT_COLS:
             v = r.get(c)
             raw = r.get(c + "_raw") or ""
-            # 2026-11-21：数值列优先，取不到再回落原文 —— 这一格填的是「待定」时，
+            # 数值列优先，取不到再回落原文 —— 这一格填的是「待定」时，
             # 数值列是 NULL，用户看到的就是他敲的那两个字，而不是空白。
             if c in CONTRACT_NUM:
                 row[c] = db.num(v) or raw
@@ -276,7 +276,7 @@ def _read_contracts(pool: str) -> list[dict]:
                 row[c] = ("" if v is None else str(int(v))) or raw
             else:
                 row[c] = "" if v is None else str(v)
-        # 2026-11-27：池 key（动态列作用域）随行走。写路径只取 CONTRACT_COLS + 原文列
+        # 池 key（动态列作用域）随行走。写路径只取 CONTRACT_COLS + 原文列
         # 拼 SQL、extra 只收 xN 键，所以这个额外键不会被写回库。
         row["pool_key"] = str(r.get("pool_key") or pool)
         # 原文列也带进行里：写路径是「读整表 → 改一行 → 整表写回」，
@@ -308,7 +308,7 @@ def _read_nodes(pool: str) -> list[dict]:
             "status": r.get("status") or "",
             "paid_amount": db.num(r.get("paid_amount")),
             "paid_attachment": r.get("paid_attachment") or "",
-            # 2026-11-04：来源（import=导入生成 / manual=界面新增），老数据为空按 import
+            # 来源（import=导入生成 / manual=界面新增），老数据为空按 import
             "source": (r.get("source") or "import"),
         }
         out.append(_merge_extra(row, r.get("extra")))
@@ -381,7 +381,7 @@ def _dt(x):
     return s if len(s) == 10 and s[4] == "-" and s[7] == "-" else None
 
 
-# 2026-11-27：`DEFAULT_LIB` 与「手工登记」影子库一起删除。库概念下线后，
+# `DEFAULT_LIB` 与「手工登记」影子库一起删除。库概念下线后，
 # 手工登记就是往当前池写一行，不再需要一个虚构的库名来当容器。
 
 
@@ -431,7 +431,7 @@ def write(path: Path, table: str, rows: list[dict], replace_scope: dict | None =
     # 必须直接丢弃（当年一次重启清空 261 条）。
     if not rows:
         return
-    # 2026-11-27：作用域 = (企业, 池)。企业取不到就拒绝写 —— 宁可报错，也不能
+    # 作用域 = (企业, 池)。企业取不到就拒绝写 —— 宁可报错，也不能
     # 用「只按 pool_key」的条件去删别家企业的同池数据。
     company_id = pool_scope(pool) or _company_of_rows(pool, table, rows)
     if not company_id:
@@ -447,7 +447,7 @@ def write(path: Path, table: str, rows: list[dict], replace_scope: dict | None =
 
 
 # ---------------------------------------------------------------- 统一的「整表写回」语义
-# 2026-11-13：以前每张表各自写一套"UPSERT + 差集删除"，删除条件靠"本次行里有什么"推断。
+# 以前每张表各自写一套"UPSERT + 差集删除"，删除条件靠"本次行里有什么"推断。
 # 一旦某个作用域内的行**全被删光**，条件就成了空集、语句被跳过 → 删不掉
 # （实测：节点删空接口返回 removed 两条，库里还在）。
 # 现在统一成三条规则：
@@ -533,7 +533,7 @@ def _write_contracts(company_id: str, pool: str, rows: list[dict]) -> None:
                     f"extra=VALUES(extra)",
                     (*_lead_vals, *vals,
                      json.dumps(extra, ensure_ascii=False) if extra else None))
-                # 2026-11-13：新插入的行要把自增 id 写回内存行。
+                # 新插入的行要把自增 id 写回内存行。
                 # 否则同一请求里再写一次（如导入后做金额重算）仍认为它"没有 id" → 又 INSERT 一行。
                 # 实测症状：导入 1 行偶尔出现 2 条合同。
                 if rid is None:
@@ -569,7 +569,7 @@ def _write_contracts(company_id: str, pool: str, rows: list[dict]) -> None:
 def _write_nodes(company_id: str, pool: str, rows: list[dict],
                  replace_scope: dict | None = None) -> None:
     # 编号 → 内部 id 的兜底映射。⚠️ 编号允许重复，这里**保留全部候选**：
-    # 2026-11-13 前是 `{cid: id}` 字典（后者覆盖前者），两条同编号合同的节点会被
+    # 前是 `{cid: id}` 字典（后者覆盖前者），两条同编号合同的节点会被
     # 静默写到后一条上。正常路径已由行内 `contract_ref` 精确定位，这个映射只在
     # 回退（行里没有 contract_ref）时才用。
     _refs: dict[str, list[int]] = {}
@@ -607,11 +607,11 @@ def _write_nodes(company_id: str, pool: str, rows: list[dict],
                      r.get("paid_attachment") or None,
                      (str(r.get("source") or "").strip() or "import"),
                      json.dumps(extra, ensure_ascii=False) if extra else None))
-            # 2026-11-14：期初回款**不在这里插** —— 用户口径是「放进统一收款入口」。
+            # 期初回款**不在这里插** —— 用户口径是「放进统一收款入口」。
             # 存储层只负责写节点本身（paid_amount 由导入方写 0），期初明细由
             # `server._record_opening_payments()` 走 `_record_payment()` 落库。
             # 在这里直插 SQL 等于又开一个写入口，正是 11-14 那次账差的老病因。
-            # 2026-11-13：整库删空时 keep 为空 → 下面那条 DELETE 不会执行 → 节点删不掉。
+            # 整库删空时 keep 为空 → 下面那条 DELETE 不会执行 → 节点删不掉。
             # 由调用方显式传「这些合同一个节点都不留」，这里按合同精确清空（只清没被保留的）。
             # ---- 差集删除（统一走 _delete_not_in），两个作用域可同时声明 ----
             _scope = replace_scope or {}
@@ -659,7 +659,7 @@ def _write_nodes(company_id: str, pool: str, rows: list[dict],
 def _write_actions(company_id: str, pool: str, rows: list[dict],
                    replace_scope: dict | None = None) -> None:
     # 同 _write_nodes：编号可重复，映射保留候选列表，精确值走行内 contract_ref。
-    # 2026-11-20：兜底映射**必须限定本池本企业** —— 原来是全库 `SELECT id, contract_id`，
+    # 兜底映射**必须限定本池本企业** —— 原来是全库 `SELECT id, contract_id`，
     # 编号撞上别的企业/别的池时，没带 ref 的行会静默写到那份合同上（跨企业写脏数据）。
     _refs: dict[str, list[int]] = {}
     for r in db.rows("SELECT id, contract_id FROM contract WHERE company_id=%s AND pool_key=%s",
@@ -695,7 +695,7 @@ def _write_actions(company_id: str, pool: str, rows: list[dict],
                      r.get("action_type") or None, _dt(r.get("plan_date")), _dt(r.get("done_date")),
                      r.get("executor") or None, si, r.get("confirmed_by") or None,
                      r.get("note") or None, r.get("attachment") or None))
-            # 2026-11-20 修：原来写的是 `if keep:` —— 删掉**最后一条**动作时 keep 为空，
+            # 原来写的是 `if keep:` —— 删掉**最后一条**动作时 keep 为空，
             # 这条 DELETE 直接被跳过，接口回 ok 但库里还在（删除功能一直是坏的）。
             # 与节点同语义：只按调用方声明的范围做差集，没声明就只 UPSERT 不删。
             _scope = replace_scope or {}

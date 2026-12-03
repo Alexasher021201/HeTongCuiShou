@@ -11,7 +11,7 @@ import repo
 
 FILE_NAME = "node_requests.csv"
 COLS = ["request_id", "pool", "lib", "contract_id", "contract_name", "nodes_json",
-        "company_id",   # 2026-11-10：申请归属企业，通知与审核都按它隔离
+        "company_id",   # 申请归属企业，通知与审核都按它隔离
         "status", "requester_id", "requester_name", "created_at",
         "reviewer_id", "reviewer_name", "reviewed_at", "note"]
 

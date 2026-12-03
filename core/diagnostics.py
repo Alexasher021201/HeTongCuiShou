@@ -121,7 +121,7 @@ def _purge_orphans() -> None:
                             "WHERE c.id IS NULL")
                 cur.execute("DELETE n FROM notice n LEFT JOIN app_user u ON u.user_id=n.to_user "
                             "WHERE n.to_user<>'' AND u.user_id IS NULL")
-                # 2026-11-27：lib 表下线后，池/企业不存在的表头字典与扩展列也成了孤儿，
+                # lib 表下线后，池/企业不存在的表头字典与扩展列也成了孤儿，
                 # 一并清掉（同样只删「确定失效」的行，不碰任何业务数据）。
                 cur.execute("DELETE h FROM header_map h LEFT JOIN pool p "
                             "ON p.company_id=h.company_id AND p.pool_key=h.pool_key "

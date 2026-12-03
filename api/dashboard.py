@@ -70,7 +70,7 @@ def _norm_scope(scope) -> str:
     return s if s in (SCOPE_ALL, SCOPE_LEDGER, SCOPE_MAIN) else SCOPE_ALL
 
 
-# 2026-11-16：两池合并规则收敛到 `ledger.merge_ledgers()`（patrol 里那份同名实现已改为引用它）。
+# 两池合并规则收敛到 `ledger.merge_ledgers()`（patrol 里那份同名实现已改为引用它）。
 _merge_ledgers = L.merge_ledgers
 
 
@@ -134,29 +134,29 @@ def api_overview(q: dict | None = None) -> dict:
     led = _ledger_for_scope(scope)
     _vis = _visible_cids()
     if _vis is not None:
-        # 2026-11-20：统一走 _clip_ledger —— 子表按主键裁，别再在这里手写第二份口径
+        # 统一走 _clip_ledger —— 子表按主键裁，别再在这里手写第二份口径
         led = _clip_ledger(led, _vis)
     today = date.today()
-    # 2026-10-29：首列显示的是源表序号 → 就按序号排（原来按文件顺序，序号看着跳来跳去）
+    # 首列显示的是源表序号 → 就按序号排（原来按文件顺序，序号看着跳来跳去）
     contracts = [contract_brief(led, cfg, c, today)
                  for c in sorted(led.contracts, key=_row_sort_key)]
-    # 2026-11-27：告警只算一次（`alerts_live`，实时），**对象**给驾驶舱、**dict** 给 JSON。
+    # 告警只算一次（`alerts_live`，实时），**对象**给驾驶舱、**dict** 给 JSON。
     # 原来这里读快照、驾驶舱内部再跑一次实时，两个数能差一个巡检周期（188 vs 225）。
     _alerts_obj = alerts_live(scope, led)
     alerts = [a.to_dict() for a in _alerts_obj]
     from generate_dashboard import gen_dashboard_snapshot
     mirror = L.load_mirror_state()
-    # 2026-11-10 移除：这里原来误插了一段给驾驶舱用的 `sub` 过滤（sub 在 overview 未定义），
+    # 移除：这里原来误插了一段给驾驶舱用的 `sub` 过滤（sub 在 overview 未定义），
     # 超管因为 _vis=None 不触发，非超管一进首页就 500。行过滤已在上面用 led 做过。
-    # 2026-11-05 用户口径：逾期按新状态机（规范状态 + 竣工满两年 + 未付比例）判，
+    # 用户口径：逾期按新状态机（规范状态 + 竣工满两年 + 未付比例）判，
     # 不再是「任一节点到期未付」。驾驶舱传同一批合同，两个页面不会各说各话。
-    # 2026-11-13：这里原来全部按**编号**做 key。编号允许重复（源表就有两组），实测两处错：
+    # 这里原来全部按**编号**做 key。编号允许重复（源表就有两组），实测两处错：
     #   ① `len(_od_ids)` 按编号去重 → 首页逾期显示 19，实际是 20 行（CY-JL-2020-009 两行都逾期）；
     #   ② `unpaid_map` 同编号后者覆盖前者 → 驾驶舱逾期未付 9,443,588.77，
     #      而逐行求和是 8,542,643.95，多算 900,944.82（= 3,200,944.82 − 2,300,000.00）。
     # 统计层一律改用内部主键 id（与 contract_brief / 节点归属同一口径）。
     _od_refs = {str(x.get("id") or "") for x in contracts if x.get("overdue_status") == "逾期"}
-    # 2026-11-27：驾驶舱吃的是**上面那一份** alerts（同一对象），不在本函数里再跑一遍巡检 ——
+    # 驾驶舱吃的是**上面那一份** alerts（同一对象），不在本函数里再跑一遍巡检 ——
     # 否则 overview.kpis.alerts 与 d.alerts 又变成两次计算，跟快照/实时那对矛盾一个性质。
     dash = gen_dashboard_snapshot(led, _alerts_obj, mirror, today,
                                   overdue_cids=_od_refs,
@@ -173,17 +173,17 @@ def api_overview(q: dict | None = None) -> dict:
     return {"date": today.isoformat(),
             "scope": scope,
             "kpis": {"contracts": len(contracts),
-                     # 2026-11-14：逾期份数也改成取 dashboard 的口径（见上方 od_count 注释）
+                     # 逾期份数也改成取 dashboard 的口径（见上方 od_count 注释）
                      "overdue": od_count,
                      # 预警单独给一个数，首页可以并列显示（不混进「逾期」）
                      "overdue_warning": sum(1 for x in contracts
                                             if x.get("overdue_status") == "逾期预警"),
-            # 2026-11-26：原字段名 `overdue_amount` 与 contract_brief 里的**节点级**同名字段
+            # 原字段名 `overdue_amount` 与 contract_brief 里的**节点级**同名字段
             # 撞名（一个是合同级、一个是节点级，实测差 3,160 万）。这里改名成与 dashboard
             # `recovery.overdue_unpaid` 同源同义，彻底消除"同名不同义"。
             "overdue_unpaid": f"{od_amount:.2f}",
             "interest_total": f"{Decimal(dash.interest_total):.2f}",
-                     # 2026-10-15 用户口径：暂不计利息 —— 前端据此把 KPI 标成「未计息」
+                     # 用户口径：暂不计利息 —— 前端据此把 KPI 标成「未计息」
                      "interest_enabled": str((cfg.get("interest") or {}).get("enabled", True)
                                              ).strip().lower() not in ("false", "0", "no", "off"),
                      "alerts": len(alerts),
@@ -307,7 +307,7 @@ _QUEUE_POOL_MAP = (
     ("全部合同金额", "amount_all"),
     ("晨越合同金额", "amount_cy"),
     # ⚠️ 这里的第二项是 **Contract 对象的属性名**（`_pool_queue` 用 getattr 取），不是 brief 的键。
-    # 2026-11-25 试过换成 `amount_show` → 队列这一列整列变空，已改回。
+    # 试过换成 `amount_show` → 队列这一列整列变空，已改回。
     ("实际合同额（依据实际投资额）", "amount"),
     ("已回款金额", "paid_amount"),
     ("未收款金额（依据实际投资额）", "unpaid_by_invest"),
@@ -317,7 +317,7 @@ _QUEUE_POOL_MAP = (
     ("项目现实进度", "progress"),
     ("所属片区", "zone"),
 )
-# 2026-11-06 用户口径（选 A）：催收队列末尾加一列「逾期状态」，与台账同名同色。
+# 用户口径（选 A）：催收队列末尾加一列「逾期状态」，与台账同名同色。
 # 它**不是源表列**，所以在 QUEUE_COLS 之外单独追加 —— 源表重建那段按列名找位置，
 # 把派生列塞进 QUEUE_COLS 会被判成「源表缺列」。
 QUEUE_OVD_COL = "逾期状态"
@@ -386,7 +386,7 @@ def _pool_queue(pool: str = "main") -> dict:
     顺序 = `_pool_sort_key`（num1、num2…），与源表行序一致（源表第 1 行导入即 num1）。
     2026-11-27：去掉 `lib` 参数（库已下线）。"""
     import collection_queue as CQ
-    # 2026-11-10：润达池队列对片区角色明确拒绝（原来返回 200 + 0 条，看着像"没数据"）
+    # 润达池队列对片区角色明确拒绝（原来返回 200 + 0 条，看着像"没数据"）
     if _norm_pool(pool) == "ledger":
         _deny = _ledger_denied()
         if _deny:
@@ -394,9 +394,9 @@ def _pool_queue(pool: str = "main") -> dict:
     # 展示列 = 源表 15 列 + 系统派生的「逾期状态」
     global _QUEUE_DISPLAY_COLS
     _QUEUE_DISPLAY_COLS = list(CQ.QUEUE_COLS) + [QUEUE_OVD_COL]
-    # 2026-11-27：库概念下线，`lib` 参数保留但忽略 —— 一个池就是一个数据容器
+    # 库概念下线，`lib` 参数保留但忽略 —— 一个池就是一个数据容器
     led = L.load_ledger(_pool_dir(pool))
-    # 2026-11-06：未收列改用 contract_brief 统一口径，需要 cfg 与当天日期
+    # 未收列改用 contract_brief 统一口径，需要 cfg 与当天日期
     _cfgd = config_loader.load_config(ROOT)
     _today0 = date.today()
     nodes_by_cid: dict[str, list] = {}
@@ -404,7 +404,7 @@ def _pool_queue(pool: str = "main") -> dict:
         nodes_by_cid.setdefault(str(getattr(_nd, "contract_id", "")), []).append(_nd)
     rows = []
     metas = []
-    _vis_q = _visible_cids()          # 2026-11-10：队列同样按片区过滤
+    _vis_q = _visible_cids()          # 队列同样按片区过滤
     for c in sorted(led.contracts, key=_row_sort_key):
         if _vis_q is not None and c.contract_id not in _vis_q:
             continue
@@ -433,7 +433,7 @@ def _pool_queue(pool: str = "main") -> dict:
         _bf = contract_brief(led, _cfgd, c, _today0)
         _uv = str(_bf.get("unpaid") or "0")
         rec["未收款金额（依据实际投资额）"] = f"{Decimal(_uv):.2f}"
-        # 2026-11-06 用户口径「四处同一份数据」：开票笔数也要跟着节点走
+        # 用户口径「四处同一份数据」：开票笔数也要跟着节点走
         #（建一个节点 = 多一笔开票）。原来取源表原值，与台账算的差 12 条。
         rec["开票笔数"] = str(_bf.get("invoice_count") or "0")
         rec[QUEUE_OVD_COL] = str(_bf.get("overdue_status") or "")
@@ -478,12 +478,12 @@ def api_collection_queue(q: dict | None = None) -> dict:
     _pool = _norm_pool((q or {}).get("pool"))
     if _pool == "main":
         return _pool_queue("main")
-    # 2026-10-23：润达池的催收队列快照同样只对经营部/超管开放
+    # 润达池的催收队列快照同样只对经营部/超管开放
     _deny = _ledger_denied()
     if _deny:
         return {"ok": False, "columns": [], "rows": [], "exists": False, "pool": "ledger",
                 "error": _deny["error"]}
-    # 2026-11-27：库下线后**一律实时投影**。原来判断「有库就走实时投影，没库就读旧快照」，
+    # 库下线后**一律实时投影**。原来判断「有库就走实时投影，没库就读旧快照」，
     # 现在池就是容器，那份旧快照（财务报告 CSV）已经没有任何池对应，直接走实时。
     return _pool_queue("ledger")
 
@@ -494,7 +494,7 @@ def api_collection_rebuild(q: dict | None = None) -> dict:
     ⚠️ 晨越池的队列是**实时投影**，没有独立快照文件 → 无「重建」概念，直接回 `noop`。
     """
     import collection_queue as CQ
-    # 2026-11-10：重建会按**全局源表**覆盖快照文件（含所有企业），属系统级动作，只给超管。
+    # 重建会按**全局源表**覆盖快照文件（含所有企业），属系统级动作，只给超管。
     _me = auth.get_request_user() or {}
     if str(_me.get("role") or "") not in ("", U.ROLE_SUPER):
         return {"ok": False, "error": "重建催收队列是系统动作，只对超级管理员开放"}
@@ -518,12 +518,12 @@ def api_collection_rebuild(q: dict | None = None) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
-# 2026-11-16：档案键规则收敛到 `ledger.safe_name()`（以前 server.py、
+# 档案键规则收敛到 `ledger.safe_name()`（以前 server.py、
 # generate_dashboard.py 各写一份，靠注释互相约定"必须一致"）。
 # 前端 `web/app.js` 的 safeKey() 跨语言无法共用，那一份保留并在注释里指回 ledger。
 
 
-# 2026-10-16 用户要求：看板顶部 4 个 KPI 改成 2+2，右边空出同样大小的位置放「筛选板块」；
+# 用户要求：看板顶部 4 个 KPI 改成 2+2，右边空出同样大小的位置放「筛选板块」；
 #   **筛选项完全由「导入的那张表」的表头决定**（不是写死的）——
 #   现在导入的是财务源表 `项目收款分析（主表）.xlsx`（15 列，快照落在 台账/催收队列.csv），
 #   以后换一张表头不同的表并「按源表重建」，筛选框会自动跟着变多/变少。
@@ -755,7 +755,7 @@ def _dash_rows_from_briefs(briefs: list[dict]) -> tuple[list[str], list[dict]]:
     rows: list[dict] = []
     for b in briefs:
         rows.append({
-            # 2026-11-14：`_cid` 改存**内部主键 id**（原来存编号）。同编号两条合同
+            # `_cid` 改存**内部主键 id**（原来存编号）。同编号两条合同
             # 在按编号筛选时会一起进/一起出，按 id 才各算各的。
             # 变量名保留 `_cid`（前端不读这个键，仅服务端配对用），避免大范围改动。
             "_cid": str(b.get("id") or ""),
@@ -795,7 +795,7 @@ def _dash_project_names(briefs: list[dict], limit: int = 50) -> dict:
 
 def _dash_keep(led, rows: list[dict], filters: dict, meta: list[dict]) -> tuple[set[str], int]:
     """按条件挑出合同 id。返回 (保留的合同 id, 台账里有但导入表里对不上的合同数)。"""
-    # 2026-11-09：新路径 —— 行里带 _cid，直接一一对应，不再按名称猜
+    # 新路径 —— 行里带 _cid，直接一一对应，不再按名称猜
     if any("_cid" in r for r in (rows or [])):
         keep: set[str] = set()
         for r in rows:
@@ -867,7 +867,7 @@ def _alert_groups(led, alerts, today) -> list[dict]:
         longest_overdue_days = None
         _worst_st = ""
         for contract in contracts:
-            # 2026-11-26：金额与天数改走合同级口径（`contract_overdue` = 状态机 + contract_money），
+            # 金额与天数改走合同级口径（`contract_overdue` = 状态机 + contract_money），
             # 与台账/首页同一来源。原来这里按节点累加、天数用 `node_overdue_days`（竣工日至今），
             # 同一份合同在待办里写「逾期 762 天」、在台账写「逾期 32 天」，同屏自相矛盾。
             _st, _rs, _d, _u, _b = contract_overdue(led, contract, today)
@@ -892,7 +892,7 @@ def _alert_groups(led, alerts, today) -> list[dict]:
             "copies": len(contracts),           # 同编号有几份合同（源表就有 2 组重复）
             "unpaid": f"{unpaid_total:.2f}",
             "overdue_days": longest_overdue_days,
-            # 2026-11-26：天数的起算来源（前端写灰字用）。逾期/质保金延期 = 届满日；
+            # 天数的起算来源（前端写灰字用）。逾期/质保金延期 = 届满日；
             # 逾期预警 = 竣工验收日；空 = 没有天数。
             "overdue_status": _worst_st,
             "count": len(items),                # 这份合同共几条线索
@@ -914,25 +914,25 @@ def api_dashboard(q: dict | None = None) -> dict:
     每个筛选框的可选值/计数是**级联**的（见 _dash_cascade）：筛了一个框，其余框的范围跟着缩小。
     `model_calls`（模型调用次数）与筛选无关，恒为全量口径 —— 它是机器用量，不是项目数据。
     """
-    # 2026-11-06 权限收口：润达池只对超管/经营部/领导开放（原来任何账号都能看全量驾驶舱）
+    # 权限收口：润达池只对超管/经营部/领导开放（原来任何账号都能看全量驾驶舱）
     _deny = _ledger_denied()
     if _deny:
         return _deny
     scope = _norm_scope((q or {}).get("scope"))
     cfg = config_loader.load_config(ROOT)
     led = _ledger_for_scope(scope)
-    # 2026-11-10 多企业：驾驶舱也要按可见集合过滤，否则 B 企业账号看到金泽的逾期数（实测 20）
+    # 多企业：驾驶舱也要按可见集合过滤，否则 B 企业账号看到金泽的逾期数（实测 20）
     _vis_d = _visible_cids()
     if _vis_d is not None:
         led = _clip_ledger(led, _vis_d)
     today = date.today()
-    # 2026-11-09：筛选表直接由 contract_brief 生成（一行一合同，按 _cid 对应）
+    # 筛选表直接由 contract_brief 生成（一行一合同，按 _cid 对应）
     _all_briefs = [contract_brief(led, cfg, c, today) for c in led.contracts]
     cols, rows = _dash_rows_from_briefs(_all_briefs)
     meta = _dash_sort_meta(_dash_filter_meta(cols, rows))
     filters = _dash_filters((q or {}).get("flt"), meta)
     keep, unmatched = _dash_keep(led, rows, filters, meta)
-    # 2026-11-14：筛选结果按**内部主键 id** 落地（keep 里现在是 id 字符串）。
+    # 筛选结果按**内部主键 id** 落地（keep 里现在是 id 字符串）。
     # 原来用编号：源表有 2 组同编号合同，筛"光明区"时若其中一条属于、另一条不属于，
     # 两条会被一起留下或一起剔除。节点/动作没有 id 字段，用 contract_ref（有）+
     # 编号兜底（CSV 模式 contract_ref=0 时退回编号，此时编号必然唯一）。
@@ -944,29 +944,29 @@ def api_dashboard(q: dict | None = None) -> dict:
                                 if (int(getattr(r, "contract_ref", 0) or 0) in _kept_refs)
                                 or (not int(getattr(r, "contract_ref", 0) or 0)
                                     and r.contract_id in _kept_cids)],
-                   # 2026-11-20：动作也按 contract_ref 归户（原来按编号，同编号两条合同会串）
+                   # 动作也按 contract_ref 归户（原来按编号，同编号两条合同会串）
                    actions=[a for a in led.actions
                             if (int(getattr(a, "contract_ref", 0) or 0) in _kept_refs)
                             or (not int(getattr(a, "contract_ref", 0) or 0)
                                 and a.contract_id in _kept_cids)])
     from generate_dashboard import gen_dashboard_snapshot
     mirror = L.load_mirror_state()
-    # 2026-11-05：把「逾期状态」算出来的合同集合传给驾驶舱，和台账同一口径。
+    # 把「逾期状态」算出来的合同集合传给驾驶舱，和台账同一口径。
     # 这里按筛选后的 sub 现算（台账页是筛选后看，驾驶舱也得跟着筛）。
     # 子集 brief 直接复用上面算好的（不重新算一遍）
     _briefs = [b for b in _all_briefs if str(b.get("id") or "") in keep]
-    # 2026-11-13：与 api_overview 同一处修复 —— 全部改按**内部主键 id**。
+    # 与 api_overview 同一处修复 —— 全部改按**内部主键 id**。
     # 按编号做 key 时：同编号两条合同在 unpaid_map/status_map 里互相覆盖
     # （实测驾驶舱逾期未付 9,443,588.77 vs 首页 8,542,643.95，多算 900,944.82），
     # overdue_cids 按编号去重还会少算 1 个（19 vs 实际 20 行）。
     _od_refs = {str(x.get("id") or "") for x in _briefs if x.get("overdue_status") == "逾期"}
-    # 2026-11-16：告警算一次，给驾驶舱快照和「今日待办」共用（不再各自跑一遍巡检）。
+    # 告警算一次，给驾驶舱快照和「今日待办」共用（不再各自跑一遍巡检）。
     _alerts_now = _live_alerts(sub, cfg, today)
     dash = gen_dashboard_snapshot(sub, _alerts_now, mirror, today,
                                   overdue_cids=_od_refs,
                                   unpaid_map={str(x.get("id") or ""): x["unpaid"] for x in _briefs},
                                   status_map={str(x.get("id") or ""): x["overdue_status"] for x in _briefs})
-    # 2026-11-28：图上的 `days` 已改成「扣掉保修期 2 年后的逾期天数」，与台账的
+    # 图上的 `days` 已改成「扣掉保修期 2 年后的逾期天数」，与台账的
     # `overdue_days_new` 同一口径（自然年，不写死 730 天）。这里补合同级状态与天数，
     # 前端 tooltip 直接显示，不再让读者拿「距竣工 N 天」去对台账。
     _brief_by_ref = {str(x.get("id") or ""): x for x in _briefs}
@@ -977,7 +977,7 @@ def api_dashboard(q: dict | None = None) -> dict:
             _bar["overdue_days"] = _b.get("overdue_days_new") or ""
     # 今日待办：按**合同**合并（132 条 → 32 个合同），前端一合同一行。
     _alert_groups_all = _alert_groups(sub, _alerts_now, today)
-    # 2026-11-13 用户口径（实报「鼠标移到柱子上要显示三个项目名，点击看详情」）：
+    # 用户口径（实报「鼠标移到柱子上要显示三个项目名，点击看详情」）：
     # 漏斗每一档补两个字段 —— `projects` 前若干个项目名（悬停取前 3、点开弹层看全部）、
     # `project_total` 真实项目数。
     # ⚠️ 上限 50 条：这一档最多 149 个项目，全塞进接口在 1 万条时会爆；
@@ -1006,11 +1006,11 @@ def api_dashboard(q: dict | None = None) -> dict:
             "filter": {"columns": _dash_cascade(meta, rows, filters), "active": filters,
                        "kept": len(keep), "total": len(led.contracts),
                        "unmatched": unmatched, "queue_rows": len(rows),
-                       # 2026-11-13 用户口径：筛选后要能直接看到「筛出了哪几个项目」，
+                       # 用户口径：筛选后要能直接看到「筛出了哪几个项目」，
                        # 平时显示数量/前几个名字，点开看完整名单。按真实规模限量：
                        # 只回前 50 个名字（1 万条时也不会把响应撑爆），total 给真实去重数。
                        "projects": _dash_project_names(_briefs),
-                       # 2026-11-09：筛选表不再是队列 CSV，就是台账合同本身
+                       # 筛选表不再是队列 CSV，就是台账合同本身
                        "source": "台账合同（实时，与首页同一份数据）"}}
 
 
@@ -1051,7 +1051,7 @@ def api_dashboard_export(q: dict | None = None, data: dict | None = None) -> dic
     filters = _dash_filters(_flt, meta)
     keep, _unmatched = _dash_keep(led, rows, filters, meta)
 
-    # 2026-11-16：`_dash_keep` 的 key 已从「合同编号」改成**内部主键**（同编号两条合同
+    # `_dash_keep` 的 key 已从「合同编号」改成**内部主键**（同编号两条合同
     # 不再一起进/出）。这里原来还按编号比对 → keep 是 id、c.contract_id 是编号，永远不相等
     # → 导出一份 0 行的空表（实测 rows=0）。必须同步改成按 id。
     picked = [c for c in led.contracts if str(c.id) in keep]
@@ -1060,7 +1060,7 @@ def api_dashboard_export(q: dict | None = None, data: dict | None = None) -> dic
 
     columns = ["合同编号", "项目名称", "项目类型", "业主单位", "合同签订时间", "竣工验收时间",
                "合同金额", "已回款金额", "未收款金额", "回款率", "项目进度", "所属片区",
-               # 2026-11-25 改名：「逾期金额」→「到期未付金额」。这一列算的是**节点级**
+               # 名：「逾期金额」→「到期未付金额」。这一列算的是**节点级**
                # 到期未付合计（含「逾期预警/质保金延期」的合同），与首页 KPI「逾期未付」
                # 不是同一个数（实测 42,058,961.86 vs 10,455,429.46，差 3,160 万）。
                # 同名会让业务方对账时以为系统算错，改成明确的节点级说法，值与算法一律不动。
@@ -1068,7 +1068,7 @@ def api_dashboard_export(q: dict | None = None, data: dict | None = None) -> dic
 
     def _pct(v):
         # 回款率在 brief 里是 0~1 的小数或 None。
-        # 2026-11-21 修：原来导出成 "100.0%" 文本，Excel 不能求和。
+        # 原来导出成 "100.0%" 文本，Excel 不能求和。
         # 现在返回 0~1 的数值，交给 xlsx_writer 标「百分比」格式，单元格底子是数、能求和。
         try:
             f = float(v)
@@ -1096,10 +1096,10 @@ def api_dashboard_export(q: dict | None = None, data: dict | None = None) -> dic
     out = []
     for b in briefs:
         out.append([
-            # 2026-11-16 修：原来写死给编号加一个历史前缀（CSV 时代的显示口径）。
+            # 原来写死给编号加一个历史前缀（CSV 时代的显示口径）。
             # 现在编号是源表原样（CY-JL-2019-001），再加前缀会导出成 `XXCY-JL-2019-001`，
             # 用户拿去和别人对账根本对不上。导出用原编号，不再加任何前缀。
-            # 2026-11-27：自动编号（内部键 CY-0001）导出成**显示编号 001**，
+            # 自动编号（内部键 CY-0001）导出成**显示编号 001**，
             # 与界面一致 —— 否则导出的表里一堆 CY-0001，用户以为系统另造了一套号。
             # 未编号（键就是项目名）留空，别把项目名当编号导出去。
             ("" if str(b.get("contract_id") or "") == _safe_name(b.get("name"))
@@ -1144,7 +1144,7 @@ def api_dashboard_export(q: dict | None = None, data: dict | None = None) -> dic
                        # 导出后没人看得见，所以一并写进「看板」页的标题下面那一行。
                        "sub": str(it.get("sub") or "")})
 
-    # 2026-11-16：没有数据时**不要**静默生成一份只有表头的空表 ——
+    # 没有数据时**不要**静默生成一份只有表头的空表 ——
     # 用户会以为功能坏了（实报「现在导出的啥都没有了」）。
     # 最典型的情况：当前在「晨越池」页签导出，而那个池还没有合同。
     if not out:

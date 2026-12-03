@@ -75,7 +75,7 @@ def api_add_receivable(data: dict) -> dict:
     _deny = _ledger_denied()
     if _deny:
         return _deny
-    # 2026-10-20 用户口径：只强制「合同编号」（节点归属），金额/其余栏没填就留空（amount 空 → 0）。
+    # 用户口径：只强制「合同编号」（节点归属），金额/其余栏没填就留空（amount 空 → 0）。
     required = ["contract_id"]
     missing = [k for k in required if not str(data.get(k, "")).strip()]
     if missing:
@@ -86,22 +86,22 @@ def api_add_receivable(data: dict) -> dict:
         due = date.fromisoformat(str(data["due_date"])) if str(data.get("due_date", "")).strip() else None
         amt = Decimal(_num_norm(str(data["amount"]))) if str(data.get("amount", "")).strip() else Decimal("0")
     except Exception:
-        # 2026-12-01 QA：原来这里直接把异常拼进提示，用户填「abc」会看到
+        # QA：原来这里直接把异常拼进提示，用户填「abc」会看到
         # 「格式错误: [<class 'decimal.ConversionSyntax'>]」—— 改成说人话。
         return {"ok": False, "error": "金额或日期格式不正确（金额只能填数字，日期用日期选择器）"}
-    # 2026-11-30 用户口径：节点金额不许为负。`api_update_receivable` 早就拦了，
+    # 用户口径：节点金额不许为负。`api_update_receivable` 早就拦了，
     # **新增这条路原来没拦** —— 图 6/7 那个 ¥-11,000 的进度款就是这么进来的。
     # 注意：收款明细（node_payment）的负数仍允许，那是红冲/退款，不是这里。
     if amt < 0:
         return {"ok": False, "error": "金额不能为负数"}
     import csv as _csv
-    # 2026-10-30：写到合同所在的库目录（手动建的合同落在「手工登记」库），
+    # 写到合同所在的库目录（手动建的合同落在「手工登记」库），
     # 不写池根 —— 池根在库模式下没有对应容器。
     _base = _pool_dir(_norm_pool(data.get("pool")))
     path = _base / "receivables.csv"
     ext_keys = _ext_col_keys("receivables", _base)
     # 同 api_add_contract：整段持锁 + 原子写（并发下「自动顺延编号」也必须串行，否则会撞号）
-    # 2026-11-16：**锁外**先解析合同主键 —— _load_all() 会触发 _ensure_ledger_files()，
+    # **锁外**先解析合同主键 —— _load_all() 会触发 _ensure_ledger_files()，
     # 后者内部可能再取一次台账写锁；在锁内调用就是自己等自己（实测 30 秒后报
     # 「台账写锁等待超时」，新增节点接口整个挂掉）。
     _cid_now = str(data["contract_id"])
@@ -116,24 +116,24 @@ def api_add_receivable(data: dict) -> dict:
         if dup_nid is not None:
             same = "" if dup_nid == nid else f"（台账键 {dup_nid}）"
             return {"ok": False, "error": f"节点编号已存在: {disp_node_no(nid)}{same}"}
-        # 2026-11-25 用户口径：预付款 / 结算 一个合同各只能有一个
+        # 用户口径：预付款 / 结算 一个合同各只能有一个
         _kind = _node_single_kind(data.get("desc"))
         if _kind:
             _ref_now = _ref_guess or _contract_ref_of(_cid_now)
             _dup = _node_kind_conflict(rows, _ref_now, _kind)
             if _dup is not None:
                 return _node_kind_dup_error(_kind, _dup)
-        # 2026-11-12 口径「保存节点不再自动记为已收」：新节点一律 paid=0，
+        # 口径「保存节点不再自动记为已收」：新节点一律 paid=0，
         # 收款只能由 node_payment 明细产出。**忽略**入参 paid_amount ——
         # 旧前端会传 amount（表格上没有「已收」输入框），等于把每个新节点记成已收，
         # 而明细表里一条记录都没有（2026-11-13 清理时发现，润达池/晨越池两处都有）。
         paid = Decimal("0")
         status = L.derive_node_status(due, amt, paid)
-        # 2026-11-30：进度款自动编号（进度款1 / 进度款2 …），其它类型原样返回
+        # 进度款自动编号（进度款1 / 进度款2 …），其它类型原样返回
         _desc_final = _node_auto_number(rows, _ref_guess, str(data.get("desc", "")))
         new_row = {"node_id": nid, "contract_id": data["contract_id"],
                    "desc": _desc_final, "amount": f"{amt:.2f}",
-                   # 2026-11-04：界面新增的节点标 manual —— 合同「开票笔数」按
+                   # 界面新增的节点标 manual —— 合同「开票笔数」按
                    # 「源表值 + manual 节点数」算，导入生成的「合同款」不算。
                    "source": "manual",
                    "due_date": due.isoformat() if due else "",
@@ -146,11 +146,11 @@ def api_add_receivable(data: dict) -> dict:
     return {"ok": True, "node_id": nid, "auto_id": not typed}
 
 
-# 2026-11-25 用户口径：「尾款」改叫「结算」；**一个项目（合同）里预付款、结算各只能有一个**。
+# 用户口径：「尾款」改叫「结算」；**一个项目（合同）里预付款、结算各只能有一个**。
 NODE_SINGLE_KINDS = ("预付款", "结算")
 
 
-# 2026-11-30 用户口径：进度款可以有多笔，自动编号「进度款1 / 进度款2 / 进度款3」。
+# 用户口径：进度款可以有多笔，自动编号「进度款1 / 进度款2 / 进度款3」。
 # 只在**新增**时编号 —— 编辑/改名不重编，否则改一次金额就把编号改掉了。
 _NODE_AUTO_NUM_KINDS = ("进度款",)
 
@@ -252,7 +252,7 @@ def api_update_receivable(data: dict) -> dict:
     desc = str(data.get("desc") if data.get("desc") is not None else hit.get("desc", "")).strip()
     if not desc:
         return {"ok": False, "error": "节点名称不能为空"}
-    # 2026-11-25：把节点改名为 预付款/结算 时，同一合同也不能有第二个。
+    # 把节点改名为 预付款/结算 时，同一合同也不能有第二个。
     # 本来就叫这个名字（只改金额/日期）不拦 —— 否则线上历史重复节点连金额都改不了。
     _kind = _node_single_kind(desc)
     if _kind and str(hit.get("desc") or "").strip() != _kind:
@@ -275,8 +275,8 @@ def api_update_receivable(data: dict) -> dict:
     if str(raw_due).strip() and not due_s:
         return {"ok": False, "error": f"到账日无法识别：{raw_due}"}
 
-    # 2026-11-12 口径：已收金额由收款明细（node_payment）汇总，这里**不再接受手写**。
-    # 2026-11-13 清理：旧前端把 paid_amount 回填成 amount → 改一次金额就把已收记成全额，
+    # 口径：已收金额由收款明细（node_payment）汇总，这里**不再接受手写**。
+    # 清理：旧前端把 paid_amount 回填成 amount → 改一次金额就把已收记成全额，
     # 而明细里没有对应记录。现在一律沿用行内原值，只改开票侧（名称/金额/开票日）。
     _paid_s = str(hit.get("paid_amount", "") or "").strip()
     try:
@@ -296,7 +296,7 @@ def api_update_receivable(data: dict) -> dict:
     if data.get("invoice_no") is not None:
         new_row["invoice_no"] = str(data.get("invoice_no") or "")
 
-    # 2026-11-12：把改动前的值带回去，操作日志显示「节点名称: A → B」。
+    # 把改动前的值带回去，操作日志显示「节点名称: A → B」。
     # 老行 `hit` 本来就在手上，直接比，不额外查库。
     _NODE_CN = {"desc": "节点名称", "amount": "金额", "due_date": "到账日",
                 "paid_amount": "已收金额", "invoice_no": "发票号"}
@@ -501,7 +501,7 @@ def api_node_payment_add(data: dict) -> dict:
     me = auth.get_request_user() or {}
 
     import repo_db
-    # 2026-11-18 修数据漏洞：原来不校验节点是否存在就直接写 node_payment。
+    # 数据漏洞：原来不校验节点是否存在就直接写 node_payment。
     # 实测给一个不存在的 node_id（S-1#1-02）记 120 元，接口回 ok、钱写进明细，
     # 但合同已收是按节点算的，节点查不到 → 这笔钱在界面上凭空消失，
     # 等哪天建了同编号的节点又会突然冒出来。这里先挡住。
@@ -512,7 +512,7 @@ def api_node_payment_add(data: dict) -> dict:
     try:
         with repo_db.db.tx() as conn:
             with conn.cursor() as cur:
-                # 2026-11-14：改走唯一入口 `_record_payment`（插明细 + 重算节点已收）
+                # 改走唯一入口 `_record_payment`（插明细 + 重算节点已收）
                 total, status = _record_payment(cur, creg, nid, amt, paid_date, note,
                                                 str(me.get("name") or ""))
     except Exception as e:
@@ -715,7 +715,7 @@ def api_delete_receivable(data: dict) -> dict:
     try:
         import repo_db as _rdb_del
         _creg_del = _contract_ref_of(cid, data.get("ref"))
-        # 2026-11-25 修「假成功」：原来 `_contract_ref_of` 拿到错的 ref（或 None）时
+        # 「假成功」：原来 `_contract_ref_of` 拿到错的 ref（或 None）时
         # DELETE 影响 0 行，接口照样回 ok:true —— 实测传 ref=303 删 ref=1 的节点，
         # 库里行还在，前端/脚本都以为删掉了。现在 0 行就是失败，明确报错。
         if _creg_del is None:
@@ -729,7 +729,7 @@ def api_delete_receivable(data: dict) -> dict:
     except Exception as e:
         return {"ok": False, "error": f"节点删除失败：{e}"}
 
-    # 2026-11-18：节点删了，它的收款明细必须一起删 —— 否则 node_payment 里留着孤儿行，
+    # 节点删了，它的收款明细必须一起删 —— 否则 node_payment 里留着孤儿行，
     # 这笔钱既不在节点上（合同已收按节点算，会凭空变少），也不算丢，属于最难查的那种账。
     # 删了多少条如实回给前端，用户至少能看到"连带删掉了几笔收款"。
     _pay_deleted = 0
@@ -744,7 +744,7 @@ def api_delete_receivable(data: dict) -> dict:
                     _pay_deleted = int(_cur.rowcount or 0)
     except Exception:
         _pay_deleted = 0
-    # 2026-11-18 实测：删掉带收款的节点后，合同表里存着的 paid_amount 没重算
+    # 实测：删掉带收款的节点后，合同表里存着的 paid_amount 没重算
     # （接口是现算所以显示对，但库里那列还是旧值，驾驶舱/工作台读列就会多算）。
     # 这里补一次回写，与"记收款/改节点"走同一个函数。
     _sync = {"changed": [], "summary": {}}
@@ -778,12 +778,12 @@ def api_add_nodes_batch(data: dict) -> dict:
     _raw_pool = str(data.get("pool") or "").strip()
     pool = _norm_pool(_raw_pool)
     if _raw_pool and pool not in {p["key"] for p in _pools_for(_current_company_id())}:
-        return {"ok": False, "error": f"池不存在：{_raw_pool}"}       # 2026-11-10：支持企业自建池（p3、p4…）
+        return {"ok": False, "error": f"池不存在：{_raw_pool}"}       # 支持企业自建池（p3、p4…）
     if pool == "ledger":
         _deny = _ledger_denied()
         if _deny:
             return _deny
-    # 2026-10-24：按「这条合同实际所在的目录」定位 —— 只认池根会在「整个池」视图下报「合同不存在」
+    # 按「这条合同实际所在的目录」定位 —— 只认池根会在「整个池」视图下报「合同不存在」
     cid_in = str(data.get("contract_id") or "").strip()
     d = _pool_dir(pool)
     items = data.get("nodes") or []
@@ -792,16 +792,16 @@ def api_add_nodes_batch(data: dict) -> dict:
         return {"ok": False, "error": "合同编号为空"}
     if not isinstance(items, list):
         return {"ok": False, "error": "nodes 必须是数组"}
-    # 2026-10-22 用户口径：「如果提交的是空白的就恢复到没有提交过节点的状态，
+    # 用户口径：「如果提交的是空白的就恢复到没有提交过节点的状态，
     # 就是默认一个节点的那个状态」→ 允许 nodes 为空（配合 sync=1 = 删光明细节点，
     # 让该合同退回导入时那条汇总「合同款」）。空提交时跳过合计校验。
     if not items and not sync:
         return {"ok": False, "error": "至少要有 1 个应收节点"}
-    # 2026-10-23：先判权限再动节点
+    # 先判权限再动节点
     deny = _guard_contract_write(cid_in, d, "修改")
     if deny:
         return deny
-    # 2026-11-19：节点审核分支已删除。原因：能走到这里的角色（超管/企管/经营部）
+    # 节点审核分支已删除。原因：能走到这里的角色（超管/企管/经营部）
     # 全都在 SEE_ALL_ROLES 里，永远不会触发；只读身份（领导/片区/负责人）在
     # SCOPE_WRITE 就被 403 挡住，也到不了这里。留着只是死代码，容易误以为还有审批环节。
     if pool == "main":
@@ -809,7 +809,7 @@ def api_add_nodes_batch(data: dict) -> dict:
     cpath = d / "contracts.csv"
     # ⚠️ 这里在写锁之外读、后面要整表写回 → 必须 unscope，否则会把不可见的合同行删掉
     crow_list = _read_csv_dicts(cpath, unscope=True)
-    # 2026-11-13：优先按**内部主键**定位。编号允许重复（源表就有两组），
+    # 优先按**内部主键**定位。编号允许重复（源表就有两组），
     # 只按编号找会命中第一条，导致「改 A 的节点、写到 B 身上」。
     ref_in = _ref_int(data.get("ref"))
     if ref_in:
@@ -821,7 +821,7 @@ def api_add_nodes_batch(data: dict) -> dict:
         hit = _alias_hit(cid_in, (r.get("contract_id", "") for r in crow_list))
         if hit is None:
             return {"ok": False, "error": f"所选池里没有合同「{cid_in}」"}
-        # 2026-11-13：编号重复时只按编号无法判断改的是哪一份 —— 宁可直接拒绝，
+        # 编号重复时只按编号无法判断改的是哪一份 —— 宁可直接拒绝，
         # 也不能"取第一条"悄悄写到另一份合同上（那会改错金额、还能把别人的节点删掉）。
         _same = [r for r in crow_list if str(r.get("contract_id", "")) == hit]
         if len(_same) > 1:
@@ -858,7 +858,7 @@ def api_add_nodes_batch(data: dict) -> dict:
                        "retention": _is_retention(desc)})
 
     s_non = sum((p["amount"] for p in parsed if not p["retention"]), Decimal("0"))
-    # 2026-10-30 用户口径：节点是**实收记录**，合计与合同额不一致是常态
+    # 用户口径：节点是**实收记录**，合计与合同额不一致是常态
     # （工程款分批到账、金额还会变），所以不再拒绝保存，只在返回里带差额让前端提示。
     _mismatch = None
     if s_non != total and parsed:
@@ -895,7 +895,7 @@ def api_add_nodes_batch(data: dict) -> dict:
     today = date.today()
     with lock:
         rows = _read_csv_dicts(rpath)
-        # 2026-11-13：按内部主键圈定"本合同的节点"。只比编号会把另一条同编号合同的
+        # 按内部主键圈定"本合同的节点"。只比编号会把另一条同编号合同的
         # 节点也算进来 —— 差集删除时会被当"未出现"删掉，改金额时会被合计进去。
         mine = _rows_of_contract(rows, _ref_now, hit)
         by_id = {str(r.get("node_id", "")): r for r in mine}
@@ -948,7 +948,7 @@ def api_add_nodes_batch(data: dict) -> dict:
             #    一个节点的那个状态」→ 允许删光明细后**重新生成**导入时那条汇总「合同款」
             #    （只在明细全删完、且该合同本来有汇总节点的场景）。
             drop = [r for r in mine if str(r.get("node_id", "")) not in keep_ids]
-            # 2026-10-27 用户口径：「原有的 PDF 在节点变化以后存入第一个节点里面而不是丢弃」
+            # 用户口径：「原有的 PDF 在节点变化以后存入第一个节点里面而不是丢弃」
             # → 先把被删节点上的凭证名收集起来，稍后挂到本合同第一个节点。
             _orphan_atts: list[str] = []
             for _r in drop:
@@ -965,11 +965,11 @@ def api_add_nodes_batch(data: dict) -> dict:
             if removed:
                 dead = set(removed)
                 rows = [r for r in rows if str(r.get("node_id", "")) not in dead]
-            # 2026-11-12 定稿（T1）：删光就是删光，**不再自动补回**「合同款」汇总节点。
+            # 定稿（T1）：删光就是删光，**不再自动补回**「合同款」汇总节点。
             # 新模型里"这个合同还没开票"本身就是有效状态；凭空补一条会让人以为删不掉，
             # 而且那条节点没有对应的真实开票。
 
-        # 2026-10-27：被删节点的收款凭证统一挂到本合同**第一个**节点，文件本身不删
+        # 被删节点的收款凭证统一挂到本合同**第一个**节点，文件本身不删
         if sync and _orphan_atts:
             _alive = _rows_of_contract(rows, _ref_now, hit)
             if _alive:
@@ -1039,7 +1039,7 @@ def _recalc_contract_money(crow: dict, nodes: list[dict], ref=0) -> dict:
 
     def putv(col, val):
         old = str(crow.get(col, "") or "").strip()
-        # 2026-11-21：原值是文字（「待定」「按实际结算」）→ **不覆盖**。
+        # 原值是文字（「待定」「按实际结算」）→ **不覆盖**。
         # 用户口径是「有文字就不联动」：系统悄悄把人家写的话换成数字，等于把备注吃了，
         # 而且用户再也看不出这格曾经是"还没定"。要联动请自己把值改回数字。
         if old:
@@ -1057,7 +1057,7 @@ def _recalc_contract_money(crow: dict, nodes: list[dict], ref=0) -> dict:
     # 未收款两列：基数 − 已收（原值为空 → 源表没这列，保持空；不凭空补数）
     for col, base_cols in (("unpaid_by_invest", ("amount",)),
                            ("unpaid_by_contract", ("amount_cy", "amount_all", "amount"))):
-        # 2026-11-16：去掉「原值为空就不动」——那本是防"源表没这列时凭空补数"，
+        # 去掉「原值为空就不动」——那本是防"源表没这列时凭空补数"，
         # 但实际导致导入后这两列永远为空（源表未映射），库里查不到未收款。
         # 现在只要基数算得出就写回；基数无值时才留空（不编造）。
         base = Decimal("0")
@@ -1073,7 +1073,7 @@ def _recalc_contract_money(crow: dict, nodes: list[dict], ref=0) -> dict:
         putv(col, f"{left:.2f}")
 
     # 回款率：分母取值口径同上；原值为空 → 保持空
-    # 2026-11-09：回款率分母改为实际合同额优先（与 contract_brief 的 collect_rate 一致）
+    # 回款率分母改为实际合同额优先（与 contract_brief 的 collect_rate 一致）
     for col, base_cols in (("collect_rate", ("amount", "amount_cy", "amount_all")),
                            ("collect_rate_actual", ("amount",))):
         # 同上：能算就写回，不再因"原值为空"跳过
@@ -1088,11 +1088,11 @@ def _recalc_contract_money(crow: dict, nodes: list[dict], ref=0) -> dict:
     return {"paid_total": paid_total, "changed": changed}
 
 
-# 2026-10-19 用户口径：动作日志「备注」二级菜单内提供「上传PDF文件」；文件存到
+# 用户口径：动作日志「备注」二级菜单内提供「上传PDF文件」；文件存到
 # **项目附件目录（按合同）**——`附件/<合同编号>/<原文件名>`，文件名记回该条动作
 # （`actions.csv` 的 `attachment` 列）。仅本机落盘，不上传任何外部服务。
 #
-# 2026-10-19 第三十五轮用户口径：「允许上传多个pdf，已上传的也能再上传」→
+# 第三十五轮用户口径：「允许上传多个pdf，已上传的也能再上传」→
 # `attachment` 列由**单个文件名**升级为 **`;` 分隔的文件名列表**：
 #   · 旧数据（一个文件名）解析出来就是单元素列表，天然兼容，无需迁移；
 #   · 同名文件再传 = 覆盖该文件内容，列表里不重复占位；
@@ -1107,7 +1107,7 @@ def api_add_pool_receivable(data: dict) -> dict:
     _deny = _ensure_contract_visible(str(data.get("contract_id") or ""))
     if _deny:
         return _deny
-    # 2026-10-20：只强制 contract_id，金额留空 → 0（与主档同口径）。
+    # 只强制 contract_id，金额留空 → 0（与主档同口径）。
     required = ["contract_id"]
     missing = [k for k in required if not str(data.get(k, "")).strip()]
     if missing:
@@ -1118,7 +1118,7 @@ def api_add_pool_receivable(data: dict) -> dict:
         due = date.fromisoformat(str(data["due_date"])) if str(data.get("due_date", "")).strip() else None
         amt = Decimal(_num_norm(str(data["amount"]))) if str(data.get("amount", "")).strip() else Decimal("0")
     except Exception:
-        # 2026-12-01 QA：原来这里直接把异常拼进提示，用户填「abc」会看到
+        # QA：原来这里直接把异常拼进提示，用户填「abc」会看到
         # 「格式错误: [<class 'decimal.ConversionSyntax'>]」—— 改成说人话。
         return {"ok": False, "error": "金额或日期格式不正确（金额只能填数字，日期用日期选择器）"}
     import csv as _csv
@@ -1137,14 +1137,14 @@ def api_add_pool_receivable(data: dict) -> dict:
         if dup_nid is not None:
             same = "" if dup_nid == nid else f"（池内键 {dup_nid}）"
             return {"ok": False, "error": f"节点编号已存在: {nid}{same}"}
-        # 2026-11-25 同一口径：预付款 / 结算 一个合同各只能有一个
+        # 同一口径：预付款 / 结算 一个合同各只能有一个
         _kind = _node_single_kind(data.get("desc"))
         if _kind:
             _ref_now = _ref_guess or _contract_ref_of(_cid_now)
             _dup = _node_kind_conflict(rows, _ref_now, _kind)
             if _dup is not None:
                 return _node_kind_dup_error(_kind, _dup)
-        # 2026-11-12 口径「保存节点不再自动记为已收」：新节点一律 paid=0，
+        # 口径「保存节点不再自动记为已收」：新节点一律 paid=0，
         # 收款只能由 node_payment 明细产出。**忽略**入参 paid_amount ——
         # 旧前端会传 amount（表格上没有「已收」输入框），等于把每个新节点记成已收，
         # 而明细表里一条记录都没有（2026-11-13 清理时发现，润达池/晨越池两处都有）。

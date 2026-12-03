@@ -279,7 +279,7 @@ def _save_header_map(cols: list[tuple[int, str]], header_row: list[str], source:
                    "std": str(r.get("std") or "")} for r in prev]:
         return warns
 
-    # 2026-11-14：MySQL 模式写 `header_map` 表（唯一真相源），不再落 json 文件。
+    # MySQL 模式写 `header_map` 表（唯一真相源），不再落 json 文件。
     # 行 = 源表一列：idx（库内展示序号）/ raw（原名）/ std（标准列，动态列为 NULL）/
     # field（**停写**：动态列 key 只认 ext_col 注册表，这里一律 NULL）。
     if _header_map_in_db():
@@ -287,7 +287,7 @@ def _save_header_map(cols: list[tuple[int, str]], header_row: list[str], source:
         pool, cid = _scope_of_dir(d)
         if not pool or not cid:
             return warns + ["表头映射未保存：定位不到所属池，本次导入的列名可能显示不对"]
-        # 2026-11-23：`field` 不再由本函数编号，但**必须保留历史值** ——
+        # `field` 不再由本函数编号，但**必须保留历史值** ——
         # 回退到 1.2.133 时旧代码仍读 `field`，清成 NULL 会让动态列取值全空
         # （表现就是「状态全变待审核」，也就是我们要修的那个症状）。
         prev_field: dict[str, str] = {}
@@ -310,7 +310,7 @@ def _save_header_map(cols: list[tuple[int, str]], header_row: list[str], source:
                         cur.executemany(
                             "INSERT INTO header_map (company_id, pool_key, idx, raw, std, field) "
                             "VALUES (%s,%s,%s,%s,%s,%s)", header_rows)
-                    # 2026-11-27：`lib.source_file` 不再记录（用户口径：导入来源不要了）。
+                    # `lib.source_file` 不再记录（用户口径：导入来源不要了）。
                     # 一池一库时它本来就只能存「最近一次导入的文件名」，没有决策价值。
         except Exception as exc:
             # 不再 `except: pass` —— 写失败必须让用户看见（这次故障就是脏了没人知道）
@@ -318,7 +318,7 @@ def _save_header_map(cols: list[tuple[int, str]], header_row: list[str], source:
                             f"本批数据的列名可能与源表不一致，请把这条反馈给管理员"]
         try:
             _STD_OF_HDR_CACHE.clear()
-            # 2026-11-24：动态列 key 的缓存搬到了 ledger（按库缓存），一并失效
+            # 动态列 key 的缓存搬到了 ledger（按库缓存），一并失效
             L.clear_ext_col_cache()
         except Exception:
             pass
@@ -350,7 +350,7 @@ def _ext_cols_from_header(table: str, header_row: list[str], mapped_idxs: set[in
     if not header_row:
         return []
     cur = L.load_ext_cols(ledger_dir)
-    # 2026-10-23 修复：label 比对必须**去掉所有空白（含换行）**。
+    # 复：label 比对必须**去掉所有空白（含换行）**。
     # 原来用原始 label 比对，于是同一列只因源表里换行位置不同就被当成两列：
     #   「项目概况\n（规模）」→ x10 ；「项目概况（规模）」→ x39 ；「项目概况」→ x49
     #   「中标通知书时间」→ x12 ；「中标通\n知书时间」→ x34
@@ -374,7 +374,7 @@ def _ext_cols_from_header(table: str, header_row: list[str], mapped_idxs: set[in
             continue
         nk = _nk(raw)
         key = label2key.get(nk)
-        # 2026-11-23：同一张表里两列同名（如两个「备注」）→ 第二列**必须单独一个 key**。
+        # 同一张表里两列同名（如两个「备注」）→ 第二列**必须单独一个 key**。
         # 原来复用同一个 key，第二列的值会直接覆盖第一列（实测：两列都拿到 x3，静默丢数据）。
         # 现在第二列新分配一个 key：值各自保留，界面上两列同名由导入结果里的告警提示。
         if not key or nk in used_in_batch:
@@ -409,7 +409,7 @@ def _register_ext_cols(table: str, specs: list[dict], ledger_dir: Path | None = 
 
 # 「字段也是同步导入的表格的，就是表头有的修改节点里面也有对应的栏」——
 #   修改模块露出的栏目 = 该合同在导入时**实际映射到的标准列**（映射真源见 _HEADER_ALIASES）。
-# 2026-10-17 用户口径（推翻上一版「只读」）：
+# 用户口径（推翻上一版「只读」）：
 #   「都改成可填的 …… 其他栏都支持手动更改数据，更改完数据以后点击同步就会同步到该项目」
 #   → 台账扩列到源表全量表头（`L.CONTRACT_COLS` 29 列），下表 18 栏**全部可编辑可写回**。
 #   「自动填入」只发生在「项目名称」栏：选中项目 → 其余栏自动回填该合同当前值。
@@ -417,11 +417,11 @@ EDITABLE_COLS: tuple[str, ...] = (
     "name", "counterparty", "cp_type", "amount", "sign_date", "delivery_date",
     "acceptance_date", "pay_term_days", "interest_clause", "dispute_clause",
     "arbitrator", "status", "amount_type", "progress",
-    # 2026-10-17 新增 12 栏 —— 与导入表 18 栏一一对应（台账 `CONTRACT_COLS` 已同步扩列）。
+    # 新增 12 栏 —— 与导入表 18 栏一一对应（台账 `CONTRACT_COLS` 已同步扩列）。
     "seq", "proj_type", "amount_all", "amount_cy", "paid_amount", "invoice_unpaid",
     "unpaid_by_contract", "unpaid_by_invest", "collect_rate", "collect_rate_actual",
     "invoice_count", "zone",
-    # 2026-10-23：责任人 —— 三级权限的判据之一（项目负责人只看自己录入的）
+    # 责任人 —— 三级权限的判据之一（项目负责人只看自己录入的）
 )
 
 
@@ -449,7 +449,7 @@ EDIT_COL_CN: dict[str, str] = {
 }
 # 「台账里已有值的去重列表」表达不出全部合法取值的枚举列 → 补上固定预设（并集）。
 # 用户口径：这些栏「只支持自定义搜索选择 + ▾ 二级菜单按钮选择」，预设即菜单里的常选项。
-# 2026-11-23：`zone` **已从这里移除** —— 片区改为动态字典（见 `_zone_values`），
+# `zone` **已从这里移除** —— 片区改为动态字典（见 `_zone_values`），
 # 合法值只来自合同数据本身，不再有固定清单。
 EDIT_PRESET_VALUES: dict[str, list[str]] = {
     "cp_type": ["ORGAN（机关/事业单位）", "PUBLIC_INST（事业单位）",
@@ -498,7 +498,7 @@ def _edit_all_fields_for_contract(cid: str, path: Path, pool: bool = False) -> l
          （旧版在这里返回 editable=False 的容错栏，导致晨越池卡上出现一堆润达池专属栏）。
     label：标准栏优先用源表头原文（快照映射到的），没有 → `EDIT_COL_CN` 中文名。
     """
-    # 2026-10-23：快照按**本池**读（原来全局一份，两池互相覆盖）
+    # 快照按**本池**读（原来全局一份，两池互相覆盖）
     _pdir = Path(path).parent
     raw = _load_raw_headers(_pdir)
     hmap = _load_header_map(_pdir)
@@ -506,7 +506,7 @@ def _edit_all_fields_for_contract(cid: str, path: Path, pool: bool = False) -> l
         db = _read_csv_dicts(path)
     except Exception:
         db = []
-    hit_func = _alias_hit      # 2026-11-28：两池编号体系统一，别名反推共用一套
+    hit_func = _alias_hit      # 两池编号体系统一，别名反推共用一套
     hit = hit_func(cid, (r.get("contract_id", "") for r in db)) if cid else None
     row = next((r for r in db if str(r.get("contract_id", "")) == hit), None) if hit else None
 
@@ -514,7 +514,7 @@ def _edit_all_fields_for_contract(cid: str, path: Path, pool: bool = False) -> l
         return _edit_display(std, row.get(std, "")) if row is not None else ""
 
     raw_of_std = {it["std"]: it["raw"] for it in raw if it.get("std")}
-    # 2026-10-23 用户口径（第三次，最终）：
+    # 用户口径（第三次，最终）：
     # 「无需兜底知道吗，这是自主产物，而我要的是纯净式映射栏」。
     # → **纯映射**：本池表头快照里映射到过的标准列才露，映射为空就是空（0 栏）。
     #   不做「没导入就退化成全量 27 栏」的兜底 —— 那会凭空造出源表里根本没有的栏目。
@@ -526,7 +526,7 @@ def _edit_all_fields_for_contract(cid: str, path: Path, pool: bool = False) -> l
             "raw_label": raw_of_std.get(c, ""), "value": _lv(c)}
            for c in _std_keep]
     have = {f["key"] for f in out}
-    # 2026-10-21 二次修复（用户：「这个池里面很多表头都是我表格里没有的」）：
+    # 二次修复（用户：「这个池里面很多表头都是我表格里没有的」）：
     # 注册表 `_ext_cols.json` 是**只增不减**的持久 schema —— 历史上导入过别的表（各片区表 /
     # 另一份表头写法略异的表）时登记过的 key，本池 CSV 里**根本没有这一列**（实证：润达池
     # 注册了 36 个动态列 x1–x36，而 contracts.csv 表头只有 x1–x31，x32–x36 是幽灵列），
@@ -597,13 +597,13 @@ def api_import_fields(q: dict | None = None) -> dict:
     选「晨越池」时栏位还是润达池的（用户实测指出）。现在 `?pool=` 决定读哪个池的
     表头快照，前端切池时重新拉一次。"""
     _p = _norm_pool((q or {}).get("pool"))
-    # 2026-11-10：润达池表头对片区角色不再返回（与池可见性保持一致）
+    # 润达池表头对片区角色不再返回（与池可见性保持一致）
     if _p == "ledger":
         _deny = _ledger_denied()
         if _deny:
             return {**_deny, "fields": []}
     _d = _pool_dir(_p)
-    # 2026-11-27：`pool_extra_cols` 原来**硬编码 ledger/main 两个池**，新增 p3 就不生效 ——
+    # `pool_extra_cols` 原来**硬编码 ledger/main 两个池**，新增 p3 就不生效 ——
     # 正是「维度从表动态取、禁写死」那条规矩的反例。现在按 pool 表实际存在的池逐个取。
     _pool_cols: dict = {}
     for _pk in _all_pool_keys():
@@ -613,7 +613,7 @@ def api_import_fields(q: dict | None = None) -> dict:
     return {"ok": True, "pool": _p,
             "fields": _import_field_spec(_p),
             "source": _header_map_source(_p),
-            # 2026-10-23：片区固定选项（前端渲染下拉用；空串＝「无片区」由前端加一项）
+            # 片区固定选项（前端渲染下拉用；空串＝「无片区」由前端加一项）
             "zones": _zone_values(),
             "receivable_extra_cols": L.ext_cols_of("receivables", _d),
             "contract_extra_cols": L.ext_cols_of("contracts", _d),
@@ -632,7 +632,7 @@ _MAX_ERRORS = 20
 #    已核：`?`/`？` 在主表与各片区表里**只出现在「项目现实进度」一列**，移除影响可控。
 _NULL_TOKENS = {"无", "none", "null", "n/a", "na", "空", "暂无", "未填", "待补", "-", "--",
                 "—", "——", "/", "\\",
-                # 2026-11-20：源表「最后一次开票时间」118 行写「无开票」—— 这是"没有开票"，
+                # 源表「最后一次开票时间」118 行写「无开票」—— 这是"没有开票"，
                 # 是正常业务写法，不是脏值。不归空的话每一行都报一条"无法识别为日期"，
                 # 用户看到的导入结果就是一片红。
                 "无开票", "未开票", "暂未开票", "无需开票", "未开具"}
@@ -661,7 +661,7 @@ _RATE_COLS = ("collect_rate", "collect_rate_actual")
 
 
 # 判「填充行」时忽略的列：**序号只是行号**，源表常把序号预填到几百行。
-# 2026-10-26 实测：13 条「只有序号、其余全空」的行被当成真实项目导入（当时生成了 223~227 号）。
+# 实测：13 条「只有序号、其余全空」的行被当成真实项目导入（当时生成了 223~227 号）。
 _FILLER_IGNORE_COLS = ("seq",)
 
 
@@ -726,7 +726,7 @@ _IMPORT_FIELDS: dict[str, list[tuple[str, str]]] = {
         ("proj_type", "项目类型"),
         ("amount_all", "全部合同金额"),
         ("amount_cy", "晨越合同金额"),
-        # 2026-11-20：源表「合同额（元）」→ 原合同额。**不是计算基数**（基数是上面的「合同金额」
+        # 源表「合同额（元）」→ 原合同额。**不是计算基数**（基数是上面的「合同金额」
         # = 实际合同额）。实测 id=255 两者差 54 万，选错就把未收/回款率整体换口径。
         ("amount_orig", "原合同额（元）"),
         ("paid_amount", "已回款金额"),
@@ -765,7 +765,7 @@ _IMPORT_ADVISED: dict[str, tuple[str, ...]] = {
     "contracts": ("contract_id", "acceptance_date"),
     "receivables": ("amount", "due_date"),
 }
-# 2026-11-20 用户口径（原话：「你的前端分区后端却没分区」「前端拆分意义是什么」）：
+# 用户口径（原话：「你的前端分区后端却没分区」「前端拆分意义是什么」）：
 # 原来这里有一份 `_IMPORT_CORE`（9 个「参与计算」字段），唯一用途是给前端一个 `core` 布尔，
 # 让它在下拉里分两组、把其余 27 行列成「仅查看」。后端没有任何计算、校验、写库逻辑用它 ——
 # 等于分类的定义权完全在前端，前端一改，同一份数据就显示成另一个分类。
@@ -774,7 +774,7 @@ _IMPORT_ADVISED: dict[str, tuple[str, ...]] = {
 # （缺这列会怎样），不是分类。
 _IMPORT_CN: dict[str, str] = {}
 
-# 2026-12-03：这段填充循环原来留在 server.py 的**模块级**，搬迁脚本只搬 def 和赋值，
+# 这段填充循环原来留在 server.py 的**模块级**，搬迁脚本只搬 def 和赋值，
 # 漏了顶层 for。结果下面 `_IMPORT_STD_ALL = frozenset(_IMPORT_CN)` 在 import 时把
 # **空字典**冻结成白名单 —— 导入映射记忆里的 name/amount/zone 全被判非法，
 # 确认页的「上次记住的列」永远 0 条（快照 memo_count 3 → 0 抓到的）。
@@ -1068,7 +1068,7 @@ def api_import_preview(data: dict) -> dict:
         "hidden": [{"name": n, "rows": c} for n, c in hidden],
         # 字段清单：一份平的 28 项，不带任何分类标记（`core` 已随 `_IMPORT_CORE` 删除）。
         # 前端据此把下拉渲染成一整列，不再分组。
-        # 2026-11-23：每项带 `hint`（这个字段干什么、不选会怎样），前端显示在下拉下方。
+        # 每项带 `hint`（这个字段干什么、不选会怎样），前端显示在下拉下方。
         "fields": {k: [{"key": a, "cn": b, "hint": _IMPORT_FIELD_HINTS.get(k, {}).get(a, "")}
                        for a, b in v]
                    for k, v in _IMPORT_FIELDS.items()},
@@ -1314,16 +1314,16 @@ def _imp_alloc_contract_cid(row: dict, db: list[dict], exist_ids: set,
     `dup_ids`、不加后缀 —— 唯一性由自增主键 `id` 保证。源表没编号 → 按「序号」发；
     序号不是数字就接**本池最大号 +1**（2026-11-28：编号只有一套纯数字模板）。
     """
-    _raw_cid = ""                     # 2026-11-12：源表原编号，原样存、原样显示
+    _raw_cid = ""                     # 源表原编号，原样存、原样显示
     if row.get("contract_id"):
         _raw_cid = row["contract_id"]
         cid = _raw_cid
-        # 2026-11-16 用户口径：编号重复是源表本来如此、系统原样接收，
+        # 用户口径：编号重复是源表本来如此、系统原样接收，
         # 属于正常情况，不再报（唯一性由自增主键 id 保证）。
         if cid in exist_ids:
             res["dup_ids"] = int(res.get("dup_ids") or 0) + 1
     else:                                 # 无合同编号 → 按序号发纯数字编号（001、002…）
-        # 2026-11-28 用户口径：自动编号只有一套模板 = 第一个池那套（纯数字三位、无前缀），
+        # 用户口径：自动编号只有一套模板 = 第一个池那套（纯数字三位、无前缀），
         # `main` 与企业自建池 `p3` 一律同一套 —— 原来的「main 走 num 体系、其它走 CY 体系」
         # 两套前缀一起废掉。序号不是数字（空 / 「小计」/ 文字）→ 不再造 `CY-R{行号}`
         # 兜底号（会和真编号混、还带前缀），直接接着**本池最大号 +1** 发一个纯数字号。
@@ -1352,30 +1352,30 @@ def _imp_parse_amount(row: dict, col_units: dict, res: dict, i: int, cid: str) -
         amt = Decimal(_num_norm(row.get("amount"),
                                 col_units.get("amount", "")) or "0")
     except Exception:
-        # 2026-10-23 修复：原来把异常对象塞进文案，用户看到的是
+        # 复：原来把异常对象塞进文案，用户看到的是
         # 「金额格式错误（<class 'decimal.ConversionSyntax'>）」—— 完全看不懂。
         # 改成回显源表里的原值，一眼能定位是哪一格写错了。
         _bad_amt = str(row.get("amount", "") or "").strip()
-        # 2026-11-16 用户口径：金额格是文字（如「中标下浮率：25%」）时，
+        # 用户口径：金额格是文字（如「中标下浮率：25%」）时，
         # 原文会存进「金额性质」列、界面与导出照原样显示 —— 数据没丢，不算异常，
         # 不再逐条报错，只在导入结果里汇总一句（见 res["amount_text"]）。
         res["amount_text"] = int(res.get("amount_text") or 0) + 1
-        # 2026-11-16 用户口径：**导入值与源表不符的必须提示**。
+        # 用户口径：**导入值与源表不符的必须提示**。
         # 源表这格是文字，系统只能存 0.00 —— 数值变了，所以要报；
         # 文案要说清"原文没丢、存在哪"，而不是只说"已按 0 导入"。
-        # 2026-11-17 用户口径：这类**不是错误、是"导入值与源表不一致"**，
+        # 用户口径：这类**不是错误、是"导入值与源表不一致"**，
         # 单独放进 warns（前端黄色），错误（errors）仍是红色。
         res["warns"].append(
             f"第{i}行：{cid} 合同金额源表是文字「{_bad_amt}」，系统不计入金额"
             f"（原文原样显示，不参与合计）")
-        # 2026-11-12 用户死律「表什么样导入就什么样」：原文不能丢。
+        # 用户死律「表什么样导入就什么样」：原文不能丢。
         if _bad_amt and not str(row.get("amount_type") or "").strip():
             row["amount_type"] = _bad_amt
-        # 2026-11-21：原文进专用列 `amount_raw`，数值列留空（NULL）——
+        # 原文进专用列 `amount_raw`，数值列留空（NULL）——
         # 界面就会显示用户写的那串字（「待定」），而不是「¥0.00」冒充真实金额。
         _amt_raw = _bad_amt
         amt = None
-    # 2026-10-26：负数与超长**留空**，不写进台账。
+    # 负数与超长**留空**，不写进台账。
     # 口径：格式错（上一段）尚可按 0 兜底；但负数/天文数字是"值本身不可信"，
     # 写 0 会把它变成真实金额参与对账，写原值会让合计与节点校验全崩 → 只能留空。
     if amt is not None and amt < 0:
@@ -1401,11 +1401,11 @@ def _imp_normalize_contract_row(new_row: dict, res: dict, i: int, cid: str,
             try:
                 new_row[nc] = f"{Decimal(_num_norm(new_row[nc], col_units.get(nc, '')) or '0'):.2f}"
             except Exception:
-                # 2026-11-17：与「合同金额」同口径 —— 源表是文字不是错误，是"导入值与源表不一致"；
+                # 与「合同金额」同口径 —— 源表是文字不是错误，是"导入值与源表不一致"；
                 # 原文并入「金额性质」列保住（原先只留空，原文丢失）。
                 # 原文只记一次：金额性质列若已含同一段文字（多数框架合同三列写的一样），不重复追加
                 _raw_txt = str(new_row.get(nc) or "").strip()
-                # 2026-11-20：原来用 `EDIT_COL_CN.get(nc, nc)` —— 那份是旧的手工映射，
+                # 原来用 `EDIT_COL_CN.get(nc, nc)` —— 那份是旧的手工映射，
                 # 新建字段不在里面，提示直接吐英文键（「的「amount_orig」源表是文字」），
                 # 用户看不懂。统一从 `_IMPORT_FIELDS` 取中文名（唯一真源）。
                 _cn = _import_cn("contracts", nc)
@@ -1416,7 +1416,7 @@ def _imp_normalize_contract_row(new_row: dict, res: dict, i: int, cid: str,
                 res["warns"].append(
                     f"第{i}行：{cid} 的「{_cn}」源表是文字「{_raw_txt}」，"
                     f"系统留空（原文原样显示，不参与合计）")
-                # 2026-11-21：原文进对应的 *_raw 列，界面显示它、筛选能筛到它
+                # 原文进对应的 *_raw 列，界面显示它、筛选能筛到它
                 new_row[nc + "_raw"] = _raw_txt
                 new_row[nc] = ""
     for nc in _INT_NEW_COLS:
@@ -1426,7 +1426,7 @@ def _imp_normalize_contract_row(new_row: dict, res: dict, i: int, cid: str,
             except Exception:
                 res["errors"].append(
                     f"第{i}行：{cid} 的「{_import_cn('contracts', nc)}」格式错误，已留空")
-                # 2026-11-21：原文留一份，界面照原样显示（数值列留空，不参与计算）
+                # 原文留一份，界面照原样显示（数值列留空，不参与计算）
                 new_row[nc + "_raw"] = str(new_row.get(nc) or "").strip()
                 new_row[nc] = ""
     for f in _DATE_FIELDS:                    # 其余日期列做序列号容错 + 精度规范化
@@ -1435,11 +1435,11 @@ def _imp_normalize_contract_row(new_row: dict, res: dict, i: int, cid: str,
         raw_v = new_row[f]
         new_row[f] = _date_norm(raw_v)
         if not new_row[f]:
-            # 2026-11-20 用户口径：「别因为一格写了备注就报错」。
+            # 用户口径：「别因为一格写了备注就报错」。
             # 日期格写文字（「无开票」「暂未交至公司」）是源表常见写法，系统留空即可，
             # 归到 warns（提示）而不是 errors（错误）—— 否则一次导入 20 条"错误"，
             # 用户以为整张表有问题。真写错的日期同样能在这条提示里看到原值。
-            # 2026-11-21：原文进 *_raw，界面照原样显示（「待定」不再变成空白）。
+            # 原文进 *_raw，界面照原样显示（「待定」不再变成空白）。
             new_row[f + "_raw"] = str(raw_v or "").strip()
             res["warns"].append(
                 f"第{i}行：{cid} 的「{_DATE_FIELD_CN.get(f, f)}」"
@@ -1469,7 +1469,7 @@ def _imp_make_contract_node(row: dict, new_row: dict, cid: str, nid: str, amt,
     except Exception:
         res["errors"].append(f"第{i}行：{cid} 已收款格式错误，按 0 导入")
         paid = Decimal("0")
-    # 2026-10-26：**必须落应付日** —— 没有应付日就永远算不出逾期（用户实测"全是未逾期"）。
+    # **必须落应付日** —— 没有应付日就永远算不出逾期（用户实测"全是未逾期"）。
     # 口径：竣工即应付 → 应付日 = 竣工验收日（acceptance_date）+ 付款期限天数（有则加）。
     _due = ""
     _acc = new_row.get("acceptance_date") or ""
@@ -1481,7 +1481,7 @@ def _imp_make_contract_node(row: dict, new_row: dict, cid: str, nid: str, amt,
             _pt = 0
         if _pt:
             from datetime import timedelta as _td
-            # 2026-11-19 修：原来写的是 PartialDate.parse(...) 与 .to_date()，
+            # 原来写的是 PartialDate.parse(...) 与 .to_date()，
             # 两个都不存在 —— 只要导入的数据带「约定付款期限」，
             # 整个导入直接 500（实测：模板一贴就报 AttributeError）。
             # 正确入口是模块级 parse_date()，返回 date（部分精度时是 PartialDate，也是 date 子类）。
@@ -1494,7 +1494,7 @@ def _imp_make_contract_node(row: dict, new_row: dict, cid: str, nid: str, amt,
     # 这里状态只按「节点自身应付日」算（导入时为空 → PARTIAL/NOT_DUE），
     # 好让巡检引擎用进度判定把状态翻转成 OVERDUE 并生成待办告警。
     return {"node_id": nid, "contract_id": cid, "desc": "合同款",
-            # 2026-11-13：记下本行挂在合同列表的哪个位置。合同写完后
+            # 记下本行挂在合同列表的哪个位置。合同写完后
             # 按这个索引回填 contract_ref —— 否则同编号两条合同时，
             # 节点只带编号、存储层退回"按编号取第一条"，两条合同的节点
             # 会全挂到前一条上（实测 CY-QZ-2022-001：211 有 2 个节点、
@@ -1505,7 +1505,7 @@ def _imp_make_contract_node(row: dict, new_row: dict, cid: str, nid: str, amt,
             "due_date": _due, "invoice_no": "",
             "request_date": "",
             "status": L.derive_node_status(None, amt, paid, today),
-            # 2026-11-14（用户口径「期初改成登记收款，放进统一接口」）：
+            # （用户口径「期初改成登记收款，放进统一接口」）：
             # 节点已收**不再直接抄源表** —— 先写 0，源表那个数交给
             # 下面的 `_record_opening_payments` 走统一收款入口落成期初明细，
             # 再由明细算回 `paid_amount`。
@@ -1528,7 +1528,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
     """
     res: dict = {"ok": False, "kind": kind, "imported": 0, "updated": 0, "skipped": 0, "nodes": 0,
                  "errors": [], "warns": [], "skips": []}
-    # 2026-11-10 多企业：整批数据归当前账号的企业。
+    # 多企业：整批数据归当前账号的企业。
     # 超管没有企业归属，导入时可用 data["company_id"] 指定；非超管强制本企业（防越权写入别家）。
     _imp_cid = str(company_id or "").strip() or _current_company_id()
     _me_imp = auth.get_request_user() or {}
@@ -1536,7 +1536,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
         _imp_cid = str(_me_imp.get("company_id") or "") or _imp_cid
     d = _pool_dir(pool)             # 导入目标目录：池 / 库（空库＝池根）
     hidx, cols = _find_header(rows)
-    # 2026-11-20：用户在确认页改过的映射优先于自动识别（预演与写库必须用同一套列，
+    # 用户在确认页改过的映射优先于自动识别（预演与写库必须用同一套列，
     # 否则「确认页显示导 12 列、实际导 18 列」—— 用户签字的东西跟落库的东西不一致）。
     if isinstance(override, dict):
         _ov = override.get("cols")
@@ -1561,7 +1561,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
     if kind == "auto":
         kind = _detect_kind(stds)
     if kind not in ("contracts", "receivables"):
-        # 2026-10-23：这句原来只写「表头须含 合同编号 或 节点编号」，用户不知道说的是
+        # 这句原来只写「表头须含 合同编号 或 节点编号」，用户不知道说的是
         # 哪张表、也不知道后果。改成指明"整张表被跳过"，并给出实际表头前几个名字。
         _sample = "、".join(str(x) for x in list(stds)[:5]) if stds else "（一个已知列都没认出来）"
         res["error"] = (f"这张表被跳过：表头里既没有「合同编号」也没有「节点编号」，"
@@ -1575,7 +1575,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
         # ⚠️ 两个东西必须分开：
         #   db       = **本库**自己的行，最终整表写回的就是它（写成整池会把别的库的行复制进来）
         #   exist_ids= **本库**范围的主键。
-        # 2026-11-03 用户口径：「表格啥样导入啥样」—— 原来要求整池唯一，三个 sheet 各自
+        # 用户口径：「表格啥样导入啥样」—— 原来要求整池唯一，三个 sheet 各自
         # 从 P0001 开始编号，第二个库导进来全撞号 → 静默改成 P0017-2、P0017-3（一次改了 528 条）。
         # 现在编号只在本库内唯一，不同库允许同号：编号和你 Excel 完全一致。
         db = _read_csv_dicts(path)
@@ -1588,7 +1588,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
         ext_specs = _ext_cols_from_header("contracts", header_row, mapped_idxs, d)
         _register_ext_cols("contracts", ext_specs, d)
         ext_keys = _ext_col_keys("contracts", d)      # 含本次 + 历史全部动态列
-        # 2026-10-26：表头声明的金额单位（「合同额（万元）」→ 万元）。
+        # 表头声明的金额单位（「合同额（万元）」→ 万元）。
         # 必须在取值前抓住 —— `_hkey` 会把括号附注剥掉，抓晚了单位信息就永久丢失，
         # 值会被当「元」写进台账（差 1 万倍，比留空更难发现）。
         # 同一标准列多列命中时取首个（与 `_map_columns` 的取舍一致）。
@@ -1622,7 +1622,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             row = {std: _nullblank(_cell(raw, idx), std) for idx, std in cols}
             for idx, key in ext_idx2key.items():       # 动态列原样取（含空白 → 空串）
                 row[key] = _nullblank(_cell(raw, idx), key)
-            # 2026-10-22 用户口径：「我数据都是有的瞎跳过」——**判空必须看源行原文**，
+            # 用户口径：「我数据都是有的瞎跳过」——**判空必须看源行原文**，
             # 不能只看"映射后的行"。原实现用 `any(row.values())`，一旦某些列没映射到台账
             # 字段（多工作表表头不一致 / 序号是公式 / 合并单元格），整行就被判成"整行全空"
             # 静默丢掉（实测「監理 197-200 行」「庫 40/48/49/50 行」全部被这样跳过）。
@@ -1630,7 +1630,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             if not raw_has:
                 _skip(res, i, row, "整行全空（源表该行所有单元格都是空的）")
                 continue
-            # 2026-10-26：重复表头行（多页拼接/分段导出）不是数据，跳过并说明。
+            # 重复表头行（多页拼接/分段导出）不是数据，跳过并说明。
             if _is_repeated_header(raw):
                 _skip(res, i, row, "这一行是重复出现的表头（整行都是列名），不是数据")
                 continue
@@ -1649,15 +1649,15 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
                       "项目名称与合同编号都为空、金额全为 0"
                       "（序号只是行号，不算身份），判定为空白填充行")
                 continue
-            # 2026-10-23：片区占位写法（`/` 等）归一成空；不在固定 8 项里的**原样保留 + 提示**
+            # 片区占位写法（`/` 等）归一成空；不在固定 8 项里的**原样保留 + 提示**
             # （不静默改写用户数据，但要让他知道权限判断会因此失效）。
-            # 2026-10-26：挪到**所有"跳过"判断之后** —— 否则重复表头行会先刷一条
+            # 挪到**所有"跳过"判断之后** —— 否则重复表头行会先刷一条
             # 「片区「所属片区」不在固定选项」的误导性错误（实测：C5 用例）。
-            # 2026-11-21：company_id 归属**无条件写**（原来包在 `if "zone" in row` 里，
+            # company_id 归属**无条件写**（原来包在 `if "zone" in row` 里，
             # 源表不带片区列的行 company_id 落空 → 空归属行对所有企业可见）。
             row["company_id"] = _imp_cid       # 企业归属
             if "zone" in row:
-                # 2026-11-23：片区改为动态字典，导入的每个非空值都自动成为一个片区
+                # 片区改为动态字典，导入的每个非空值都自动成为一个片区
                 # （设置页的片区列表就是从这里算出来的），所以**不再有"不在固定选项"告警**。
                 # 长度超限仍然拦：超过 32 字基本是选错列（把整段文字塞进片区栏）。
                 _z0 = row["zone"]
@@ -1669,7 +1669,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             parsed.append((i, row))
 
         # 本表带「已回款金额」时视为「合同 + 收款」一体表：逐行顺带建/同步一个应收节点
-        # 2026-10-23 用户口径：「手动导入的时候不是和表格一样默认一个节点？」
+        # 用户口径：「手动导入的时候不是和表格一样默认一个节点？」
         # → **每行都建一个「合同款」节点**，不再要求源表必须带「已回款金额」列。
         #   金额取合同金额 amount；已收取取 paid_amount（源表没这列 → 0）。
         #   原来 `make_nodes = "paid_amount" in stds` 导致不带已回款列的表导入后「无节点」。
@@ -1682,7 +1682,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             pname = row.get("name", "")
             nn = _nname(pname)
             if not pname:
-                # 2026-10-20 用户口径：项目名称为空也照常导入，name 留空（一律新建）。
+                # 用户口径：项目名称为空也照常导入，name 留空（一律新建）。
                 res["errors"].append(f"第{i}行：项目名称为空，已导入（项目名留空，请后续人工补齐）")
 
             # ---------------- 纯追加：每一行都新建（2026-10-20 用户口径） ----------------
@@ -1693,7 +1693,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             amt, _amt_raw = _imp_parse_amount(row, _col_units, res, i, cid)
             # 签订日期：按可得精度记录（完整→YYYY-MM-DD、到月→YYYY-MM、到年→YYYY）。
             # 源表写「无」/留空 → 留空且不提示；写了个非日期文本 → 留空并提示（不再拦截）。
-            # 2026-11-21：这类文字按「提示」而不是「错误」算（与其余日期列同口径），
+            # 这类文字按「提示」而不是「错误」算（与其余日期列同口径），
             # 原文进 sign_date_raw —— 界面显示「待定」，不再是一片空白。
             sign_raw = str(row.get("sign_date", "") or "").strip()
             sign_s = _date_norm(sign_raw)
@@ -1707,11 +1707,11 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             for k in ext_keys:
                 new_row[k] = str(row.get(k, "") or "")
             new_row["contract_id"] = cid
-            # 2026-11-12 用户死律「表什么样导入就什么样」：内部键可能带 -2 后缀，
+            # 用户死律「表什么样导入就什么样」：内部键可能带 -2 后缀，
             # 但界面显示的编号必须与源表一致 → 原编号单独存一列。
             new_row["contract_no"] = _raw_cid or cid
             new_row["amount"] = f"{amt:.2f}" if amt is not None else ""
-            # 2026-11-21：金额格是文字时，数值列留空、原文进 amount_raw →
+            # 金额格是文字时，数值列留空、原文进 amount_raw →
             # 读出来走「数值 or 原文」回落，界面显示「待定」并标黄（不参与合计）。
             new_row["amount_raw"] = _amt_raw
             new_row["sign_date"] = sign_s
@@ -1727,7 +1727,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             res["imported"] += 1
             # 一体表：合同金额 = 应收节点金额，已回款金额 = 节点已付 → 未收款自动可算
             if make_nodes:
-                # 2026-11-16：节点编号统一为 `{合同编号}-01`，**不再按全局判重顺延**。
+                # 节点编号统一为 `{合同编号}-01`，**不再按全局判重顺延**。
                 # 唯一键是 (contract_ref, node_id) —— 同编号的两份合同各自有 `-01` 互不冲突；
                 # 写入后由 `_normalize_node_ids()` 补上 `#{合同id}` 变成 `009#12-01`，
                 # 保证全局可辨（旧逻辑在这里顺延成 -02，纯属按全局判重导致的假冲突）。
@@ -1739,10 +1739,10 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
                     exist_node_ids.add(nid)
                     nodes_added += 1
         repo.write_csv(path, write_header, db)
-        # 2026-11-13：把刚写出的合同自增 id 回填到对应节点（对应上面 `_owner_idx`）。
+        # 把刚写出的合同自增 id 回填到对应节点（对应上面 `_owner_idx`）。
         # 存储层 `_write_nodes` 有 contract_ref 就按它精确定位，没有才退回按编号取第一条。
         # 旧节点行没有 `_owner_idx`，pop 得到 None，原样跳过。
-        # 2026-11-14：顺手把 `_opening`（源表已回款）摘出来 —— 它是"待落成期初明细"的金额，
+        # 顺手把 `_opening`（源表已回款）摘出来 —— 它是"待落成期初明细"的金额，
         # 必须 pop 掉，否则会被当成动态列写进 node.extra。
         openings: list[dict] = []
         for node_row in nodes:
@@ -1759,9 +1759,9 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
                                  "amount": opening_amount})
         # 表头快照：记下本次实际映射到的表头 → 「新增登记 / 台账修改」卡按它决定露哪几栏
         # （用户口径「导入多少表头露多少表头」）。多工作表导入会反复调，内容一致即跳过写盘。
-        # 2026-10-23：快照**按池各存一份**（`d` 就是本次导入的目标池目录），
+        # 快照**按池各存一份**（`d` 就是本次导入的目标池目录），
         # 原来全局一份，两池导入不同表会互相覆盖。
-        # 2026-11-23：本函数返回的告警（同名列 / 历史列序重复 / 写库失败）必须往上传，
+        # 本函数返回的告警（同名列 / 历史列序重复 / 写库失败）必须往上传，
         # 否则用户只会看到"列名莫名其妙不对"而没有任何线索。
         for _w in _save_header_map(cols, rows[hidx] if 0 <= hidx < len(rows) else [],
                                    source, d=d):
@@ -1771,7 +1771,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
                                L.merge_ledger_header(L.RECEIVABLE_COLS,
                                                      d / "receivables.csv"), nodes)
             res["nodes"] = nodes_added
-            # 2026-11-14：源表的「已回款金额」→ 期初收款明细（走统一收款入口，不是直插 SQL）。
+            # 源表的「已回款金额」→ 期初收款明细（走统一收款入口，不是直插 SQL）。
             if openings:
                 opening_count = _record_opening_payments(openings)
                 if opening_count:
@@ -1779,7 +1779,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
             # 合同级已收改为**由节点推导**（同一套 `_recalc_contract_money`），
             # 不再停留在"抄源表那个数"。没有期初明细的合同数值不变。
             _sync_contract_money_bulk(d)
-            # 2026-11-16：合同已落库、id 已生成 → 把节点编号补成 `{编号}#{id}-{序号}`，
+            # 合同已落库、id 已生成 → 把节点编号补成 `{编号}#{id}-{序号}`，
             # 同编号的两份合同不再同名（收款明细里的 node_id 一并同步）。
             _normalize_node_ids()
     else:                                                              # receivables
@@ -1817,7 +1817,7 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
                 continue
             nid = row.get("node_id", "")
             cid = row.get("contract_id", "")
-            # 2026-10-20 纯追加口径：编号为空不再跳过，兜底生成；撞号顺延；合同未登记照常进。
+            # 纯追加口径：编号为空不再跳过，兜底生成；撞号顺延；合同未登记照常进。
             if not cid:
                 res["errors"].append(f"第{i}行：合同编号为空，节点已导入（合同编号留空，请后续人工补齐）")
             if not nid:
@@ -1939,7 +1939,7 @@ def api_import(data: dict) -> dict:
       - 日期兼容 Excel 日期序列号与 yyyy-mm-dd 文本；
       - 新合同直接写入台账主档（**不建证据专卷目录**：2026-10-15 用户口径，原件现实管理）。
     """
-    # 2026-10-23：导入会批量新建合同/节点，等于越权插入他人数据 → 仅超管/经营部可用
+    # 导入会批量新建合同/节点，等于越权插入他人数据 → 仅超管/经营部可用
     _me = auth.get_request_user()
     if _me and _me.get("role") not in U.SEE_ALL_ROLES:
         return {"ok": False, "error": "只有超级管理员或经营部可以导入数据"}
@@ -1960,7 +1960,7 @@ def api_import(data: dict) -> dict:
 
     result = {"ok": True, "kind": kind, "imported": 0, "updated": 0, "skipped": 0, "nodes": 0,
               "errors": [], "warns": [], "source": source, "sheets": [], "skips": [],
-              # 2026-11-02：被隐藏、因此**没有导入**的工作表 —— 前端要显式提示，
+              # 被隐藏、因此**没有导入**的工作表 —— 前端要显式提示，
               # 否则用户以为"整份文件都导了"，实际只导了可见页（或反之）。
               "skipped_hidden": [{"name": n, "rows": c} for n, c in hidden_sheets]}
     if hidden_sheets:
@@ -1970,7 +1970,7 @@ def api_import(data: dict) -> dict:
             + "。它们在你文件里是隐藏状态，Excel 底部看不到；如果确实要导，请先在 Excel 里取消隐藏再导入。")
     # 快照里记的「来源」优先用文件名（`source` 只是格式描述，如「Excel 工作簿（9 个工作表）」）
     map_source = str(data.get("file_name") or source or "")
-    # 2026-11-20：确认页传回的列映射（按工作表名索引）。没传 = 走自动识别（老行为不变）。
+    # 确认页传回的列映射（按工作表名索引）。没传 = 走自动识别（老行为不变）。
     _mapping = data.get("mapping")
     if not isinstance(_mapping, dict):
         _mapping = {}
@@ -1982,8 +1982,8 @@ def api_import(data: dict) -> dict:
             result["sheets"].append({"name": label, "kind": "", "imported": 0, "updated": 0,
                                      "skipped": 0, "nodes": 0, "error": "空工作表，已跳过"})
             continue
-        # 2026-11-19 用户口径：「池就池，不用分库了，一个表一个池」。
-        # 2026-11-27：库彻底下线，`_import_table` 的 lib 参数保留但不起作用，直接传空串。
+        # 用户口径：「池就池，不用分库了，一个表一个池」。
+        # 库彻底下线，`_import_table` 的 lib 参数保留但不起作用，直接传空串。
         one = _import_table(rows, kind, map_source, pool, "",
                             company_id=_imp_cid,
                             override=(_mapping.get(label) if isinstance(_mapping.get(label), dict) else None))
@@ -2008,11 +2008,11 @@ def api_import(data: dict) -> dict:
             kinds.append(one["kind"])
         for e in one["errors"]:
             result["errors"].append(f"[{label}] {e}" if multi else e)
-        # 2026-11-17：warns（导入值与源表不一致，如金额是文字）要与 errors 一起往上传，
+        # warns（导入值与源表不一致，如金额是文字）要与 errors 一起往上传，
         # 否则前端永远收不到 —— 之前只合并了 errors，黄色提醒整批丢失。
         for w in one.get("warns", []):
             result["warns"].append(f"[{label}] {w}" if multi else w)
-        # 2026-11-13：列长截断警告（写库时由 repo_db 收集）。不提示的话，用户会以为
+        # 列长截断警告（写库时由 repo_db 收集）。不提示的话，用户会以为
         # 导进去的就是源表原样，而实际上某列被按表宽截短了。
         try:
             import repo_db as _rdb
@@ -2031,7 +2031,7 @@ def api_import(data: dict) -> dict:
     if result["imported"] == 0 and result["skipped"] == 0 and result["updated"] == 0:
         result["ok"] = False
         result["error"] = "未导入任何数据：请检查表头与必填字段"
-    # 2026-11-20：记住这次确认的列映射（用户勾了「记住」才写）。写记忆失败不影响导入结果，
+    # 记住这次确认的列映射（用户勾了「记住」才写）。写记忆失败不影响导入结果，
     # 但要在 warns 里说一声 —— 静默失败会让用户以为下次能自动识别，实际每次都要手点。
     if data.get("remember"):
         try:

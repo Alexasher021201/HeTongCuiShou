@@ -37,7 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER_DIR = ROOT / "台账"
 # 晨越池：与润达池（LEDGER_DIR）对等的第二份台账，字段结构完全一致。
-# 2026-10-20 用户口径：删掉原「重名池」，改建成「晨越池」；两个池都是正常池，导入时可选择进哪个。
+# 用户口径：删掉原「重名池」，改建成「晨越池」；两个池都是正常池，导入时可选择进哪个。
 MAIN_POOL_DIR = LEDGER_DIR / "主表池"
 LOCK_FILE_NAME = ".ledger.lock"
 
@@ -95,7 +95,7 @@ def ledger_write_lock(ledger_dir: Path | None = None, timeout: float = 30.0):
         f = open(d / LOCK_FILE_NAME, "a+b")
         try:
             _lock_file(f, timeout)
-            # 2026-10-23：把这段标成「读-改-写」，期间 repo 读表**不做权限过滤**。
+            # 把这段标成「读-改-写」，期间 repo 读表**不做权限过滤**。
             # 否则「读出可见行 → 整表写回」会把当前用户看不见的行整个删掉（实测已复现）。
             try:
                 import repo
@@ -165,7 +165,7 @@ CONTRACT_COLS = ["id", "contract_id", "contract_no", "name", "counterparty", "cp
                  "progress",             # 项目现实进度（源表原样存；无应付日时据此判到期）
                  "source",               # 来源：manual=界面手动登记（主档序号后带「手」标）；空=导入
                  # ---------------------------------------------------------------
-                 # 2026-10-17 用户口径：「导入表有多少表头，台账就落多少列，全栏可填可写回」。
+                 # 用户口径：「导入表有多少表头，台账就落多少列，全栏可填可写回」。
                  # 源表 18 栏里，下面 12 栏原本在台账没有对应列（值只能从催收队列快照借来看，
                  # 卡片上渲染成「只读」）—— 现全部扩为**真实列**：两卡可填、可写回、可被导入
                  # 「同名整行刷新」。列名沿用语义化英文键，中文展示名见 server.EDIT_COL_CN。
@@ -174,7 +174,7 @@ CONTRACT_COLS = ["id", "contract_id", "contract_no", "name", "counterparty", "cp
                  "amount_all",           # 全部合同金额
                  "amount_cy",            # 晨越合同金额
                  "paid_amount",          # 已回款金额（合同级快照；节点级已付在 receivables.csv）
-                 # 2026-11-20：源表「合同额（元）」→ 原合同额。**不参与未收/回款率计算**
+                 # 源表「合同额（元）」→ 原合同额。**不参与未收/回款率计算**
                  # （基数是实际合同额 amount）。实测同一份合同两者差 54 万，混用就是换口径。
                  "amount_orig",
                  "invoice_unpaid",       # 已开票未回款
@@ -183,23 +183,23 @@ CONTRACT_COLS = ["id", "contract_id", "contract_no", "name", "counterparty", "cp
                  "collect_rate",         # 回款率
                  "collect_rate_actual",  # 回款率（实际）
                  "invoice_count",        # 开票笔数
-                 # 2026-11-20：源表「最后一次开票时间」。有字段才做得了「距上次开票多久」。
+                 # 源表「最后一次开票时间」。有字段才做得了「距上次开票多久」。
                  "last_invoice_date",
                  "zone",                 # 所属片区
-                 # 2026-11-20：源表「省 / 市 / 区」—— 三列分开存，合并成一个「省市区」
+                 # 源表「省 / 市 / 区」—— 三列分开存，合并成一个「省市区」
                  # 字符串就没法按区域分级统计，也没法只按省筛。
                  "province", "city", "district",
-                 # 2026-11-16：owner（责任人）删除。11-10 负责人功能整体下掉后，
+                 # owner（责任人）删除。11-10 负责人功能整体下掉后，
                  # 这一列既没有写入口也没有读处，只剩"看起来像还有归属人"的误导。
                  # 数据库里对应列同步 DROP（两库都改过了）。
                  "company_id",           # 企业归属（2026-11-10 多企业隔离）
                  ]
 
 # ---------------------------------------------------------------- 片区 / 责任人
-# 2026-10-23 用户口径：片区**固定选项**（不用自由文本），避免「龙岗 」带空格导致
+# 用户口径：片区**固定选项**（不用自由文本），避免「龙岗 」带空格导致
 # 权限判断匹配不上。八项取自官方清单（《项目回款情况分析（按片区）》sheet1）。
 #
-# 2026-11-30：这里的固定八项常量 `ZONES` 与 `is_known_zone()` 删除。2026-11-23 起
+# 这里的固定八项常量 `ZONES` 与 `is_known_zone()` 删除。2026-11-23 起
 # 片区是**动态字典**（`_zone_values()` 取本企业合同里实际出现过的值，单一事实源），
 # 判「合法片区」只剩一条规则：非空即合法、未知值不静默改写。固定八项早已无人调用，
 # 留着会让下一个改代码的人以为片区还有白名单。
@@ -270,8 +270,8 @@ class PartialDate(date):
 
 # 部分精度解析：只到月 / 只到年的截断写法 → PartialDate。放在模块级，server 侧导入复用。
 _PARTIAL_RES = (
-    (re.compile(r"^(\d{4})[-/.年](\d{1,2})[-/.月]?$"), 2),   # 2021-09- / 2021-09 / 2021年9月
-    (re.compile(r"^(\d{4})[-/.年]?$"), 1),                    # 2022- / 2022 / 2022年
+    (re.compile(r"^(\d{4})[-/.年](\d{1,2})[-/.月]?$"), 2),   # - / 2021-09 / 2021年9月
+    (re.compile(r"^(\d{4})[-/.年]?$"), 1),                    # - / 2022 / 2022年
 )
 
 
@@ -399,10 +399,10 @@ class Contract:
     # --- 动态列（2026-10-20 用户口径：导入时台账没有的新列自动扩容为真实列）---
     # key = 动态列注册表分配的 `x{序号}`；label = 源表头原文。见 _ext_cols.json。
     extra: dict = field(default_factory=dict)
-    # 2026-11-12：内部主键。编号允许重复（源表就有），一律靠 id 区分。
+    # 内部主键。编号允许重复（源表就有），一律靠 id 区分。
     # 放最后是因为 dataclass 要求带默认值的字段排在无默认值字段之后。
     id: int = 0
-    # 2026-11-27：所属池（动态列作用域）。库概念已下线，一个池就是一个数据容器。
+    # 所属池（动态列作用域）。库概念已下线，一个池就是一个数据容器。
     # 动态列 key（x1..xN）是**按池编号**的，同一个表头名曾因分库落在不同 xN（本地实测 17 个），
     # 所以「表头名 → xN」必须带池作用域。空 = 无上下文（导入预演），只能跨池首个命中。
     pool_key: str = ""
@@ -430,10 +430,10 @@ class ReceivableNode:
     request_date: date | None = None
     status: str = "NOT_DUE"      # NOT_DUE | DUE | OVERDUE | PARTIAL | PAID
     paid_amount: Decimal = Decimal("0")
-    # 2026-11-04：来源。import=Excel 导入时按行自动生成的「合同款」节点；
+    # 来源。import=Excel 导入时按行自动生成的「合同款」节点；
     # manual=在界面上新增/拆分的节点。开票笔数「源表值 + manual 个数」靠它区分。
     source: str = "import"
-    # 2026-11-13：内部主键快照。源表编号允许重复（用户死律「表什么样导入就什么样」），
+    # 内部主键快照。源表编号允许重复（用户死律「表什么样导入就什么样」），
     # 合同唯一性只由 `contract.id` 保证；节点必须靠它才能分辨"是哪一份合同的节点"。
     # CSV 模式没有这一列 → 0，退回按 contract_id 查（此时编号必然唯一，否则 CSV 模式本就分不清）。
     contract_ref: int = 0
@@ -723,7 +723,7 @@ class ActionRecord:
     confirmed_by: str | None = None
     note: str = ""
     attachment: str = ""         # 备注附件文件名（PDF 等，落在 附件/<合同编号>/，2026-10-19 新增）
-    # 2026-11-20：所属合同的**内部主键**（= contract.id）。编号允许重复（两池各一份、
+    # 所属合同的**内部主键**（= contract.id）。编号允许重复（两池各一份、
     # 跨企业同编号），归户/裁权必须用它；0 表示这行是老数据或 CSV 回退，才按编号兜底。
     contract_ref: int = 0
 
@@ -769,7 +769,7 @@ class Ledger:
     # 这里按列表长度做版本号，长度一变就重建（读路径不改列表，写路径重建后自然失效）。
     _index_ver: tuple | None = field(default=None, init=False, repr=False, compare=False)
     _by_cid: dict = field(default_factory=dict, init=False, repr=False, compare=False)
-    # 2026-11-13：按**内部主键**的索引。源表编号允许重复（两组真实重复：CY-JL-2020-009、
+    # 按**内部主键**的索引。源表编号允许重复（两组真实重复：CY-JL-2020-009、
     # CY-QZ-2022-001），编号索引会让后者覆盖前者 → 列表里两条显示同一条、节点互相串。
     # 编号索引保留（按编号打开的旧接口仍要用），但列表/节点一律走 id。
     _by_id: dict = field(default_factory=dict, init=False, repr=False, compare=False)
@@ -913,7 +913,7 @@ def _csv_header(path: Path) -> list[str]:
 #   key = `x{序号}`（序号全局递增、跨批次稳定）；label = 源表头原文；col_index = 源表列序。
 # 与 `_header_map.json`（源表头快照）不同：它是「源表 → 台账」的映射快照（会随导入被覆盖），
 # 动态列注册表是**持久台账 schema 扩展**，只增不减（已写入的值不能被历史导入冲掉）。
-# 2026-11-18：`_ext_cols.json` 这个文件名常量已删 —— 注册表只存 `ext_col` 表，不再落盘。
+# `_ext_cols.json` 这个文件名常量已删 —— 注册表只存 `ext_col` 表，不再落盘。
 
 
 def _pool_of_dir(ledger_dir: Path | None = None) -> str:
@@ -1148,12 +1148,12 @@ def load_ledger(ledger_dir: Path | None = None, unscoped: bool = False) -> Ledge
     """
     d = Path(ledger_dir) if ledger_dir else LEDGER_DIR
     led = Ledger()
-    # 2026-11-27：`pool_key` 是读出来的**定位信息**，不是源表列 —— 必须挡在 extra 外面，
+    # `pool_key` 是读出来的**定位信息**，不是源表列 —— 必须挡在 extra 外面，
     # 否则会混进动态列清单（旧的 `_lib` / `lib_id` 之前就一直混在里面，前端按注册表渲染才没露出来）。
     fixed = set(CONTRACT_COLS) | {"pool_key", "lib_id", "_lib"}
     for r in _iter_rows(d, "contracts.csv", CONTRACT_COLS, unscoped=unscoped):
         led.contracts.append(Contract(
-            id=int(r.get("id") or 0),   # 2026-11-12：内部主键，编号可重复
+            id=int(r.get("id") or 0),   # 内部主键，编号可重复
             contract_id=r["contract_id"].strip(), name=r.get("name", ""),
             counterparty=r.get("counterparty", ""), cp_type=r.get("cp_type", "SME"),
             amount=_dec(r.get("amount")), sign_date=_d(r.get("sign_date")),
@@ -1166,7 +1166,7 @@ def load_ledger(ledger_dir: Path | None = None, unscoped: bool = False) -> Ledge
             amount_type=(r.get("amount_type") or "").strip() or "固定",
             progress=(r.get("progress") or "").strip(),
             source=(r.get("source") or "").strip(),
-            # 2026-10-17：导入表全量表头的 12 个扩展列（原样读，缺列 → 空串）
+            # 导入表全量表头的 12 个扩展列（原样读，缺列 → 空串）
             seq=(r.get("seq") or "").strip(), proj_type=(r.get("proj_type") or "").strip(),
             amount_all=(r.get("amount_all") or "").strip(),
             amount_cy=(r.get("amount_cy") or "").strip(),
@@ -1179,13 +1179,13 @@ def load_ledger(ledger_dir: Path | None = None, unscoped: bool = False) -> Ledge
             invoice_count=(r.get("invoice_count") or "").strip(),
             zone=(r.get("zone") or "").strip(),
             company_id=(r.get("company_id") or "").strip(),
-            # 2026-11-20：5 个新字段（原合同额 / 最后开票日 / 省市区）
+            # 5 个新字段（原合同额 / 最后开票日 / 省市区）
             amount_orig=(r.get("amount_orig") or "").strip(),
             last_invoice_date=(r.get("last_invoice_date") or "").strip(),
             province=(r.get("province") or "").strip(),
             city=(r.get("city") or "").strip(),
             district=(r.get("district") or "").strip(),
-            # 2026-11-21：原文列（显示回落用，计算层不读）。写路径要带着它们才知道
+            # 原文列（显示回落用，计算层不读）。写路径要带着它们才知道
             # 这一格原本写的是「待定」还是数字，所以 repo_db 读出来会一并带上。
             amount_raw=(r.get("amount_raw") or "").strip(),
             sign_date_raw=(r.get("sign_date_raw") or "").strip(),
@@ -1193,13 +1193,13 @@ def load_ledger(ledger_dir: Path | None = None, unscoped: bool = False) -> Ledge
             acceptance_date_raw=(r.get("acceptance_date_raw") or "").strip(),
             last_invoice_date_raw=(r.get("last_invoice_date_raw") or "").strip(),
             pay_term_days_raw=(r.get("pay_term_days_raw") or "").strip(),
-            # 2026-10-20：动态列（台账里 CONTRACT_COLS 之外出现的列）原样收进 extra
-            # 2026-11-21：`*_raw` 是原文列，不是动态列 —— 混进 extra 会让它出现在
+            # 动态列（台账里 CONTRACT_COLS 之外出现的列）原样收进 extra
+            # `*_raw` 是原文列，不是动态列 —— 混进 extra 会让它出现在
             # 动态列清单里（前端按注册表渲染，暂时看不出，但定义已经脏了）。
             extra={k: (v or "") for k, v in r.items()
                    if k and k not in fixed and not k.endswith("_raw")},
-            # 2026-11-24：库 id（动态列作用域），取 `Contract.col()` 时用
-            # 2026-11-27：池（动态列作用域），取 `Contract.col()` 时用
+            # 库 id（动态列作用域），取 `Contract.col()` 时用
+            # 池（动态列作用域），取 `Contract.col()` 时用
             pool_key=(r.get("pool_key") or "").strip()))
     for r in _iter_rows(d, "receivables.csv", RECEIVABLE_COLS, unscoped=unscoped):
         rfixed = set(RECEIVABLE_COLS)

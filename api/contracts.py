@@ -97,14 +97,14 @@ def api_contract_nos() -> dict:
     try:
         import repo_db
         rows = repo_db.db.rows("SELECT contract_id, contract_no FROM contract")
-        # 2026-11-20：原来**不做权限过滤** —— 片区/项目负责人请求时，整份映射里含别片区、
+        # 原来**不做权限过滤** —— 片区/项目负责人请求时，整份映射里含别片区、
         # 别企业的合同编号，被 leak_guard 在出口拦成 500，台账「档案编号」列拿不到映射。
         # 这里本来就是「按编号比对」的场景，用 _visible_cids()（与出口判据同源，不会互相打架）。
         _vis = _visible_cids()
         if _vis is not None:
             rows = [r for r in rows if str(r.get("contract_id") or "") in _vis]
         return {"ok": True,
-                # 2026-11-27：没有源表原编号（手动登记）时，map 值原来直接回内部键
+                # 没有源表原编号（手动登记）时，map 值原来直接回内部键
                 # 内部键 `CY-0001` → 界面一律显示成 CY-0001，用户报「应该是 001 而不是 cy001」。
                 # 这里改成回**显示编号**；有源表原编号的一律原样（源表什么样就什么样）。
                 "map": {str(r["contract_id"]): (r.get("contract_no") or disp_contract_no(r["contract_id"]))
@@ -178,7 +178,7 @@ def _extra_with_computed(c, nodes, unpaid=None) -> dict:
     # ① 最近开票：取节点日期最大值
     # 业务方 2026-11-09 说「最近开票时间」这一列晚点会加进来 —— 提前把几种叫法都认上，
     # 表加列后不用再改代码（找不到就保持源表原值，不会误覆盖）。
-    # 2026-11-24：改用 `c.col()` —— 库 id 跟着合同对象走，不再"全库首个命中"
+    # 改用 `c.col()` —— 库 id 跟着合同对象走，不再"全库首个命中"
     # （跨库同名列曾把未收款写进主表池的「其他附件」列，见 L.ext_col_map）。
     key = (c.col("最近开票") or c.col("最近开票时间")
            or c.col("最后开票时间") or c.col("最近开票日期"))
@@ -247,7 +247,7 @@ def _std_of_header(header: str) -> str:
     try:
         if _header_map_in_db():
             import repo_db
-            # 2026-11-27：库已下线，同一个表头在池之间的映射顺序不再有库里那一层
+            # 库已下线，同一个表头在池之间的映射顺序不再有库里那一层
             got = repo_db.db.rows(
                 "SELECT std FROM header_map WHERE raw=%s AND std IS NOT NULL "
                 "ORDER BY company_id, pool_key, idx LIMIT 1", (header,))
@@ -366,7 +366,7 @@ def _overdue_status(c, nodes, unpaid: Decimal, base: Decimal, today):
             over_days = None
 
     if over_days is not None and over_days > 0:          # ③④⑤ 满两年
-        # 2026-11-09 用户口径：「质保金没达总金额的 5% 且超过两年也算逾期」——已启用。
+        # 用户口径：「质保金没达总金额的 5% 且超过两年也算逾期」——已启用。
         # 但只对**真的约定了质保金**的合同生效：
         #   质保金金额取「节点名称含质保金」的合计；一份都没有 → 视为未约定，这条不适用。
         # 否则 252 条全都没有质保金节点，0 < 5% 恒成立，会把钱已收完的也判成逾期。
@@ -444,22 +444,22 @@ def contract_brief(led, cfg, target, today: date) -> dict:
     cid = c.contract_id
     _ref = int(getattr(c, "id", 0) or 0)
     nodes = led.nodes_of_ref(_ref) if _ref else led.nodes_of(cid)
-    # 2026-11-26 收口：节点集合全系统只有一个定义（`Ledger.effective_nodes`）——
+    # 收口：节点集合全系统只有一个定义（`Ledger.effective_nodes`）——
     # 有明细就排除「合同款」汇总节点。原来这段判断在 server / 文书 / 时效图各写一份，
     # 只有这里改了，另外两处没改（催款函拆过节点后金额翻倍的真实原因）。
     _counted = led.effective_nodes(c)
     # 逾期判定统一走 ledger.node_is_overdue：有应付日按应付日，无则按项目现实进度兜底
     # ⚠️ 只判 `_counted`（算数的节点）：汇总节点挂着整份未付，一起判会让"到期未付金额"翻倍
     od_nodes = [n for n in _counted if L.node_is_overdue(n, c, today)]
-    # 2026-10-21 用户口径：「质保金不纳入金额」→ 未付合计不含质保金节点
+    # 用户口径：「质保金不纳入金额」→ 未付合计不含质保金节点
     # （台账里现存节点全是「合同款」，故此改动对既有数字零影响）。
-    # 2026-10-22 用户报「我都全部收款了怎么还是欠款」→ 同一份合同既有导入时自动生成的
+    # 用户报「我都全部收款了怎么还是欠款」→ 同一份合同既有导入时自动生成的
     # 汇总节点「合同款」、又被手动拆成了明细节点（预付款/进度款/结算…）时，汇总节点是
     # 重复的老口径：明细节点全部收清后它仍在算未付（如 num1：明细 5 个节点全 PAID，
     # 汇总「合同款」仍留 23,678,299.73 未收）。→ **有明细就不算「合同款」**，
     # 与前端 `visibleNodes()` 的展示过滤、表格「节点」按钮计数保持同一口径。
     # （`_counted` 已在函数开头由 `led.effective_nodes(c)` 算好，这里不再重复一份）
-    # 2026-10-30 用户口径：合同的「已回款」就应该是**节点已收合计**。
+    # 用户口径：合同的「已回款」就应该是**节点已收合计**。
     # 原来读源表「已回款金额」列 —— 手工建的合同没有那一列，永远显示空；
     # 同一张卡片上「未收款」是节点算的、「已回款」是读列，两处口径不一致。
     # 现在：有节点 → 按节点算；没节点（纯导入的老账）→ 仍读源表列，不受影响。
@@ -478,12 +478,12 @@ def contract_brief(led, cfg, target, today: date) -> dict:
     # 这里只取值，不再自己算：三份实现已经在 2026-11-09 让首页和驾驶舱差了 200 万。
     _money = L.contract_money(c, nodes)
 
-    # 2026-11-02 用户口径（原话：「欠款什么的就是以晨越合同金额为准」）：
+    # 用户口径（原话：「欠款什么的就是以晨越合同金额为准」）：
     # 未收一律以「晨越合同金额」为基数，不再用「实际合同额（依据实际投资额）」。
     # 实测差异：CY-C0001 晨越 528,521.49 / 实际 475,669.34，已收 475,669.34
     #   → 旧口径未收 0，新口径未收 52,852.15（原数据里真实存在的差额）。
     # 没有晨越金额的合同（老数据/空列）仍按原来的节点口径走，不受影响。
-    # 2026-11-09 业务方口径（微信确认，用户指示「以左边的人说的为主」）：
+    # 业务方口径（微信确认，用户指示「以左边的人说的为主」）：
     #   「1. 实际投资额   2. 回款/实际」
     #   → 未收、逾期判定、回款率的基数一律改用**实际合同额（依据实际投资额）**，
     #     晨越合同金额只在该列为空时兜底。
@@ -494,12 +494,12 @@ def contract_brief(led, cfg, target, today: date) -> dict:
     _paid_nodes = _money["paid"]
     _base_amt = _money["base"]
     unpaid = _money["unpaid"]
-    # 2026-11-05：新口径的逾期状态（规范状态 + 满两年 + 未收/质保金阈值）。
+    # 新口径的逾期状态（规范状态 + 满两年 + 未收/质保金阈值）。
     # 先只做展示，KPI 仍走原来的节点口径，等用户核对完数字再切。
     _ovd = _overdue_status(c, _counted, unpaid, _base_amt, today)
     # _ovd = (状态, 说明, 逾期天数)；天数只在「逾期 / 质保金延期」时有值
     interest, _ = _interest_of(led, c, today, cfg)
-    # 2026-11-26：时效中断按**内部主键**取 —— 两池同编号时按编号会把另一份合同的
+    # 时效中断按**内部主键**取 —— 两池同编号时按编号会把另一份合同的
     # 催收动作算成本合同的时效中断，起算日一错，「时效剩余」列就错。
     li = led.last_interrupt_ref(c)
     _od_dates = [L.resolve_due_date(n, c) for n in od_nodes]
@@ -519,13 +519,13 @@ def contract_brief(led, cfg, target, today: date) -> dict:
         prog_label = "进度未确定（源表标注「？」）"
     else:
         prog_label = L.PROGRESS_STATE_CN.get(L.classify_progress(prog), "")
-    # 2026-11-27：没有源表原编号（手动登记）时回**显示编号**（001），不再回内部键 CY-0001 ——
+    # 没有源表原编号（手动登记）时回**显示编号**（001），不再回内部键 CY-0001 ——
     # 前端 contractLabel() 直接把这个字段显示给用户，回原始键就会出现「一份合同两个编号」。
     return {"id": getattr(c, "id", 0),
             "contract_no": getattr(c, "contract_no", "") or disp_contract_no(c.contract_id),
             "contract_id": c.contract_id, "name": c.name, "counterparty": c.counterparty,
             "cp_type": c.cp_type,
-            # 2026-11-25 口径修正：`amount` **永远是数值**（"0.00"），原文一律走 `amount_type`。
+            # 口径修正：`amount` **永远是数值**（"0.00"），原文一律走 `amount_type`。
             # 原来这里是 `_cell_show(amount_raw, …)`，于是源表金额格写成「中标下浮率：25 %」时
             # `amount` 会变成那句文字 —— 同一个编号在两池分别返回 **0.00** 和 **文字**（实测 8 份，
             # lib1 有 amount_type 无 amount_raw、lib2 两个都有），后果三个：
@@ -545,27 +545,27 @@ def contract_brief(led, cfg, target, today: date) -> dict:
             "progress_label": prog_label,
             "progress_color": L.progress_color(prog),
             "source": getattr(c, "source", ""),      # "manual" → 主档序号后带「手」标
-            # 2026-10-24：负责人已取消，只回片区
+            # 负责人已取消，只回片区
             "zone": getattr(c, "zone", ""),
             "node_count": len(nodes), "overdue_count": len(od_nodes),
-            # 2026-10-21：节点明细随合同一起回传 —— 润达池 / 晨越池表格末尾的「节点」列
+            # 节点明细随合同一起回传 —— 润达池 / 晨越池表格末尾的「节点」列
             # 二级菜单直接用这份数据渲染（无需为每个合同再发一次请求；474 份合同量级可接受）。
             "nodes": [{"node_id": n.node_id, "desc": n.desc,
                        "amount": f"{n.amount:.2f}", "paid_amount": f"{n.paid_amount:.2f}",
-                       # 2026-11-27：状态**现算**（`L.node_status`），不再回传库里的
+                       # 状态**现算**（`L.node_status`），不再回传库里的
                        # `n.status`。那个值只有巡检会刷新，不跑巡检就停在旧状态 ——
                        # 实测 500 份里 51 个节点与真实情况不符。派生值不落库，见 ledger.node_status。
                        "status": L.node_status(n, c, today),
                        "due_date": n.due_date.isoformat() if n.due_date else "",
                        "is_retention": _is_retention(n.desc),
-                       # 2026-10-22：已收款节点的收款凭证 PDF（`;` 分隔，前端按文件名列表渲染）
+                       # 已收款节点的收款凭证 PDF（`;` 分隔，前端按文件名列表渲染）
                        "paid_attachment": (getattr(n, "extra", None) or {}).get("paid_attachment", ""),
-                       # 2026-11-18：来源（import=导入生成 / manual=界面新增），抽屉里显示「导入/手动」标签
+                       # 来源（import=导入生成 / manual=界面新增），抽屉里显示「导入/手动」标签
                        "source": (getattr(n, "source", "") or "import")} for n in nodes],
             "unpaid": f"{unpaid:.2f}", "interest": f"{interest:.2f}",
             "statute_remaining": rem,
             # ---------------------------------------------------------------
-            # 2026-10-17 用户口径：台账 18 栏全部可填可写回 → 列表也并排展示这 12 个
+            # 用户口径：台账 18 栏全部可填可写回 → 列表也并排展示这 12 个
             # 台账原始列（原只在编辑卡可见）。一律原样回传字符串，格式化交给前端。
             "delivery_date": (c.delivery_date.isoformat() if c.delivery_date
                               else getattr(c, "delivery_date_raw", "") or ""),
@@ -573,7 +573,7 @@ def contract_brief(led, cfg, target, today: date) -> dict:
             "arbitrator": c.arbitrator or "",
             "amount_type": c.amount_type or "",
             "seq": getattr(c, "seq", ""),
-            # 2026-11-13 用户口径（选项 A）：源表压根没有「项目类型」这一列 —— contract.proj_type
+            # 用户口径（选项 A）：源表压根没有「项目类型」这一列 —— contract.proj_type
             # 252 行全空，驾驶舱筛选框「共 0 个取值」。改取源表「行业类型」（idx=6 → extra.x3）：
             #   市政公用工程 185 / 房屋建筑工程 34 / 水利水电工程 24 / 机电安装 5 / 民用建筑 3 / 建筑行业 1。
             # 手工登记时填过 proj_type 的（如「监理 / 全过程」）仍优先显示自己填的值，不被覆盖。
@@ -585,7 +585,7 @@ def contract_brief(led, cfg, target, today: date) -> dict:
             "paid_amount": (_cell_show(getattr(c, "paid_amount_raw", ""), f"{_paid_nodes:.2f}")
                             if _counted else getattr(c, "paid_amount", "")),
             "invoice_unpaid": getattr(c, "invoice_unpaid", ""),
-            # 2026-11-06：这两列原来是源表「未收款(合同)/未收款(实际)」原值，和工作台算出的
+            # 这两列原来是源表「未收款(合同)/未收款(实际)」原值，和工作台算出的
             # unpaid 打架（209 条不一致）。系统只有「晨越合同金额 − 已收」一个未收口径，
             # 这里一并输出同一个数，避免同一份合同在两张表上出现两个欠款金额。
             "unpaid_by_contract": f"{unpaid:.2f}",
@@ -596,35 +596,35 @@ def contract_brief(led, cfg, target, today: date) -> dict:
             # 现在分子分母与 unpaid 完全同源：回款率 = 已收 / 未收基数。
             "collect_rate": ((f"{(_paid_nodes / _base_amt):.4f}" if _base_amt else "")
                              if _counted else getattr(c, "collect_rate", "")),
-            # 2026-11-20：与 collect_rate 同样**现算**。原来直读库值，没确认过收款的合同
+            # 与 collect_rate 同样**现算**。原来直读库值，没确认过收款的合同
             # 显示的是源表旧数（实测 500 条里 81 条与 collect_rate 不同源，id=255 存 0.26
             # 实际应为 0.263761），确认一笔收款后两个回款率会各走各的。
             # 分母只取「实际合同额」，与 _recalc_contract_money 的 collect_rate_actual 一致
             # （那一列没有晨越兜底 —— 叫「实际」就只认实际合同额）。
             "collect_rate_actual": ((f"{(_paid_nodes / _amt_base):.6f}" if _amt_base > 0 else "")
                                     if _counted else getattr(c, "collect_rate_actual", "")),
-            # 2026-11-04 用户口径：建一个节点 = 多一笔开票 → 开票笔数 = 源表值 + 界面新增节点数。
+            # 用户口径：建一个节点 = 多一笔开票 → 开票笔数 = 源表值 + 界面新增节点数。
             # 导入生成的汇总「合同款」不计（它代表整份合同，不是一笔开票）；
             # 删除节点会自动减回来（这里每次现算，不落库，所以不存在算错累积）。
             "invoice_count": _invoice_count_display(c, nodes),
-            # 2026-11-05 新增：质保金金额（节点汇总）+ 逾期状态（新口径，仅展示，暂不动 KPI）
+            # 新增：质保金金额（节点汇总）+ 逾期状态（新口径，仅展示，暂不动 KPI）
             "retention_amount": f"{_retention_amount(nodes):.2f}",
             "overdue_status": _ovd[0],
             "overdue_reason": _ovd[1],
             "overdue_days_new": ("" if _ovd[2] is None else str(_ovd[2])),
-            # 2026-11-26：天数从哪天起算 —— 前端只负责显示，不在页面上猜。
+            # 天数从哪天起算 —— 前端只负责显示，不在页面上猜。
             #   届满 = 竣工验收日 + 2 年（逾期 / 质保金延期）；
             #   竣工 = 竣工验收日至今（逾期预警，未满两年）；
             #   空   = 没有天数或已收清。
             "overdue_days_basis": ("届满" if _ovd[0] in ("逾期", "质保金延期")
                                    else ("竣工" if _ovd[0] == "逾期预警" and _ovd[2] is not None
                                          else "")),
-            # 2026-11-26 改名：`overdue_amount` → `past_due_amount`（节点级"到期未付金额"）。
+            # 名：`overdue_amount` → `past_due_amount`（节点级"到期未付金额"）。
             # 旧名与首页 KPI 的 `overdue_unpaid`（合同级）撞名，实测两者差 3,160 万；
             # 这一列只取 od_nodes 的未付合计，语义是"到期没付的节点钱"，不是合同级逾期。
             "past_due_amount": f"{sum((n.unpaid for n in od_nodes if n.unpaid > 0), Decimal('0')):.2f}",
             "zone": getattr(c, "zone", ""),
-            # 2026-11-20：5 个新字段原样透传。**不参与任何金额计算** ——
+            # 5 个新字段原样透传。**不参与任何金额计算** ——
             # amount_orig 是源表「合同额（元）」原值，仅供排序/对账；
             # 未收与回款率的基数仍是 `_base_amt`（实际合同额优先），与这里无关。
             "amount_orig": getattr(c, "amount_orig", ""),
@@ -632,7 +632,7 @@ def contract_brief(led, cfg, target, today: date) -> dict:
             "province": getattr(c, "province", ""),
             "city": getattr(c, "city", ""),
             "district": getattr(c, "district", ""),
-            # 2026-10-20：动态列（导入自动扩容出的真实列）原样透出；key=台账列名，值=该行内容。
+            # 动态列（导入自动扩容出的真实列）原样透出；key=台账列名，值=该行内容。
             "extra": _extra_with_computed(c, nodes, unpaid)}
 
 
@@ -669,7 +669,7 @@ def api_contract_detail(cid: str) -> dict:
                 "confirmed_by": a.confirmed_by or "", "note": a.note,
                 "attachment": getattr(a, "attachment", "") or ""}
                for a in sorted(led.actions_of(cid), key=lambda x: x.plan_date)]
-    # 2026-12-03：改成函数内 import。`drafts` 现在会 import 本模块（取 _fill_map 要的
+    # 改成函数内 import。`drafts` 现在会 import 本模块（取 _fill_map 要的
     # _add_years / _overdue_status / _cell_show），模块级互相 import 会循环。
     # 依赖方向固定为 drafts → contracts，这里只是「顺手看一眼有没有草稿」。
     from api.drafts import api_drafts
@@ -750,7 +750,7 @@ def api_add_contract(data: dict) -> dict:
     _deny = _ledger_denied()
     if _deny:
         return _deny
-    # 2026-11-10 多池：登记可以落到任意池（池1/池2/企业自建池），按 key 定位目录。
+    # 多池：登记可以落到任意池（池1/池2/企业自建池），按 key 定位目录。
     # ⚠️ 必须校验池归属：非法 key 原来会被 _norm_pool 兜底成 ledger，
     #    于是一条"池不存在"的请求会静默写进池1（回归实测出 6 条垃圾合同）。
     _raw_pool = str(data.get("pool") or "").strip()
@@ -758,7 +758,7 @@ def api_add_contract(data: dict) -> dict:
     _known = {p["key"] for p in _pools_for(_current_company_id())}
     if _raw_pool and _pool_now not in _known:
         return {"ok": False, "error": f"池不存在：{_raw_pool}"}
-    # 2026-11-06 用户口径：「所有栏都不是必填项，输入好内容点按钮就能上传」。
+    # 用户口径：「所有栏都不是必填项，输入好内容点按钮就能上传」。
     # 原来强制「项目名称」——现在也放开：名称空时自动命名为「未登记-<自动编号>」，
     # 保证主档仍可识别、可排序，也不会出现空标题行。
     # （合同编号本来就由服务端自动顺延，前端不传。）
@@ -773,13 +773,13 @@ def api_add_contract(data: dict) -> dict:
             Decimal(str(data["amount"]))
         except Exception as e:
             return {"ok": False, "error": f"金额格式错误: {e}"}
-    # 2026-11-23：片区改为动态字典（`_zone_values`），**任何非空值都合法** ——
+    # 片区改为动态字典（`_zone_values`），**任何非空值都合法** ——
     # 不再是固定 8 项，所以这里只做归一（占位写法→无片区）和长度保护，不做白名单拒绝。
     _z = L.normalize_zone(str(data.get("zone", "") or ""))
     if len(_z) > 32:
         return {"ok": False, "error": f"所属片区名太长（{len(_z)} 字），最多 32 字"}
     data = dict(data); data["zone"] = _z
-    # 2026-10-23：非经营部/超管 录入的合同**自动归到自己名下**（owner=自己），
+    # 非经营部/超管 录入的合同**自动归到自己名下**（owner=自己），
     # 否则新建完他自己看不到这条（owner 为空只有经营部可见）。
     _s = repo.current_session()
     # 片区没填 → 用当前账号归属的片区（项目负责人/片区经理都可能是这种情形），
@@ -787,7 +787,7 @@ def api_add_contract(data: dict) -> dict:
     if not str(data.get("zone", "") or "").strip() and _s.zones:
         data["zone"] = _s.zones[0]
     cfg_cols = L.CONTRACT_COLS
-    # 2026-11-27：库概念下线，手工登记直接落**当前池**（`contract.pool_key`）。
+    # 库概念下线，手工登记直接落**当前池**（`contract.pool_key`）。
     # 旧的「lib 留空 → 落到池根 → 整表写回把该库其余合同全删」那段事故史（2026-11-06）
     # 随库一起作废：现在作用域恒为 (企业, 池)，没有"落错容器"这回事。
     _d_led = _pool_dir(_pool_now)
@@ -797,14 +797,14 @@ def api_add_contract(data: dict) -> dict:
     # 读 → 查重 → 追加 → 写，整段持台账写锁 + 原子落盘（2026-10-15：并发登记会丢行/写坏表）
     with L.ledger_write_lock():
         rows = repo.read_table(path)
-        # 2026-11-27 修：原来这里遍历库目录读 `contracts.csv` 拼「整池行」，
+        # 原来这里遍历库目录读 `contracts.csv` 拼「整池行」，
         # 但数据 2026-11-18 起全在 MySQL、磁盘上没有 csv → 恒为空，
         # 编号实际只按**当前库**顺延；同一池内两个库会各发一遍 001。
         # 现在编号的唯一依据 = `_pool_cid_rows(pool)`（**当前池**所有库，按池独立）。
         _pool_rows = _pool_cid_rows(_pool_now)
         typed = str(data.get("contract_id", "") or "").strip()
-        # 2026-10-16 用户口径：界面已删「合同编号」框 → 一律自动顺延。
-        # 2026-11-28：自动编号 = 纯数字 001、002…（内部也不带前缀）。
+        # 用户口径：界面已删「合同编号」框 → 一律自动顺延。
+        # 自动编号 = 纯数字 001、002…（内部也不带前缀）。
         # 若调用方**显式**传了编号（命令行/接口脚本），仍尊重传入值 —— 只在留空时自动分配。
         if typed:
             cid = typed
@@ -829,10 +829,10 @@ def api_add_contract(data: dict) -> dict:
             row["amount"] = f"{Decimal(str(data['amount'])):.2f}"
         else:
             row["amount"] = ""
-        # 2026-10-20：动态列值原样写入（未填即空）
+        # 动态列值原样写入（未填即空）
         for k in ext_keys:
             row[k] = str(data.get(k, "") or "")
-        # 2026-10-17：新增 12 栏也接受界面传入（全栏可填）—— 金额/整数列归一化，
+        # 新增 12 栏也接受界面传入（全栏可填）—— 金额/整数列归一化，
         # 日期列按可得精度规范化（与导入/台账修改同口径），失败即留空不阻断登记。
         for nc in _AMOUNT_NEW_COLS:
             if str(row.get(nc, "")).strip():
@@ -849,11 +849,11 @@ def api_add_contract(data: dict) -> dict:
         for df in _DATE_FIELDS:
             if df != "sign_date" and str(row.get(df, "")).strip():
                 row[df] = _date_norm(row[df])
-        # 2026-11-06：所有栏非必填 —— 名称留空时自动命名，保证列表里认得出是哪条
-        # 2026-11-27：名字里用**显示编号**（001），别把内部键 `CY-0001` 露给用户看
+        # 所有栏非必填 —— 名称留空时自动命名，保证列表里认得出是哪条
+        # 名字里用**显示编号**（001），别把内部键 `CY-0001` 露给用户看
         if not str(row.get("name", "") or "").strip():
             row["name"] = f"未登记-{disp_contract_no(cid)}"
-        # 2026-11-06 用户口径：「库里现有 145，新建就是 146」——
+        # 用户口径：「库里现有 145，新建就是 146」——
         # 序号留空时按**本库现有最大序号 + 1** 顺延（非数字序号忽略）。
         if not str(row.get("seq", "") or "").strip():
             _nums = [int(str(r.get("seq", "")).strip())
@@ -864,10 +864,10 @@ def api_add_contract(data: dict) -> dict:
         if not row.get("cp_type"):
             row["cp_type"] = "ORGAN"
         row["source"] = "manual"      # 界面手动登记 → 主档序号后带「手」标（2026-10-16）
-        row["company_id"] = _current_company_id()   # 2026-11-10 企业归属
+        row["company_id"] = _current_company_id()   # 企业归属
         rows.append(row)
         repo.write_csv(path, L.merge_ledger_header(cfg_cols, path, ext_keys), rows)
-    # 2026-10-15 用户口径：**不建证据专卷目录**（原件在现实里管理；主档数据 + 动作留痕已足够）。
+    # 用户口径：**不建证据专卷目录**（原件在现实里管理；主档数据 + 动作留痕已足够）。
     # 原 `(ROOT / "合同档案" / cid).mkdir(exist_ok=True)` 已删除
     # （2026-10-15 用户口径：原件现实管理，系统不再建合同档案目录）。
     return {"ok": True, "contract_id": cid, "auto_key": not typed}
@@ -990,7 +990,7 @@ _HEADER_ALIASES = {
     "name": ["name", "项目名称", "合同名称", "项目/合同名称", "项目", "工程名称"],
     "counterparty": ["counterparty", "甲方全称", "对方名称", "业主", "甲方", "客户名称",
                      "欠款单位", "付款方", "业主单位", "建设单位", "甲方单位",
-                     # 2026-11-20：工程类表常用这些词指甲方，原来不在别名里 →
+                     # 工程类表常用这些词指甲方，原来不在别名里 →
                      # 预演时整列标黄，用户每次都要手点一次才认得出。
                      "发包人", "发包单位", "发包方", "招标人", "委托方", "委托单位"],
     "cp_type": ["cp_type", "业主类型", "对方类型", "甲方类型"],
@@ -1004,19 +1004,19 @@ _HEADER_ALIASES = {
                #   实测：全过程 16 条、咨询 4 条、项目管理 13 条的合同金额全错。
                # 总投资不是合同额，宁可不映射（留空 + 作为动态列保留），也不能错填。   # ⚠️ 2026-10-17：「全部合同金额」「晨越合同金额」已移出本列，
                                 #    它们各有专属列 amount_all / amount_cy（见下方 + _RAW_HEADER_ALIASES）
-                                # 2026-10-20 补充「合同额/合同价款/合同价/投资额/总投资」等常见写法，
+                                # 充「合同额/合同价款/合同价/投资额/总投资」等常见写法，
                                 #    避免金额列名不在白名单导致整列金额被静默丢弃。
     "sign_date": ["sign_date", "签订日期", "签约日期", "合同签订日期",
                   "合同签订时间", "签订时间", "签约时间"],
     "delivery_date": ["delivery_date", "交付日期", "交付日"],
     "acceptance_date": ["acceptance_date", "验收合格日", "验收日期", "验收合格日期",
-                        # 2026-12-02：用户口语与源表实际写法是「竣工验收日」（不带"期"），
+                        # 用户口语与源表实际写法是「竣工验收日」（不带"期"），
                         # 表里原来只有「竣工验收日期/竣工验收时间/竣工验收报告时间」，
                         # 差一个字就整列映射不上 → 验收日全空、逾期永远算不出来。
                         # 与 2026-10-26「竣工报告时间」是同一个坑的另一个写法。
                         "竣工验收日",
                         "竣工验收报告时间", "竣工验收日期", "竣工验收时间", "验收报告时间",
-                        # 2026-10-26：源表实际写的是「竣工报告时间」（原文有换行），原来没这个词 →
+                        # 源表实际写的是「竣工报告时间」（原文有换行），原来没这个词 →
                         # 被当动态列存进 x13，导致竣工验收日全空、逾期永远算不出来（实测 299 条全"未逾期"）
                         "竣工报告时间", "竣工报告日期", "竣工日期", "竣工时间",
                         "验收合格时间", "实际竣工日期"],
@@ -1030,7 +1030,7 @@ _HEADER_ALIASES = {
     "invoice_no": ["invoice_no", "发票号", "发票号码"],
     "paid_amount": ["paid_amount", "已付金额", "已回款", "已回款金额", "已收款",
                     "回款金额", "回款额", "累计回款", "已回款额", "实收回款"],
-    # 2026-11-20：补「规范状态」—— 源表（晨越那张）用这个词表示进度，原来不在别名里，
+    # 补「规范状态」—— 源表（晨越那张）用这个词表示进度，原来不在别名里，
     # 结果整列落进 extra（x20），progress 列 250 条全空，靠 contract_brief 里一条兜底读它，
     # 属"擦边"：功能能用，但字段是空的，导出/筛选/别的模块都得各自兜一次。
     "progress": ["progress", "项目现实进度", "项目进度", "现实进度", "工程进度",
@@ -1061,14 +1061,14 @@ _HEADER_ALIASES = {
 }
 
 
-# 2026-10-17：源表里有好几列的表头**只有括号附注不同**，而 `_hkey` 会剥掉尾部括号，
+# 源表里有好几列的表头**只有括号附注不同**，而 `_hkey` 会剥掉尾部括号，
 # 归一化后 LUT 里只会留下一个 —— 另一列必然匹配失败或被抢走。这一层在 `_hkey` **之前**
 # 用「去掉星号冒号后的表头原文」精确命中，专治这类撞名（也让新列在源表标准写法下必定命中）。
 # ⚠️ 匹配优先级：原文精确 > `_hkey` 精确 > `_hkey` 前缀。
 _RAW_HEADER_ALIASES = {
     "序号": "seq",
     "项目名称": "name",
-    # 2026-11-09（真实表格）：别名层命中不了的写法，用原文精确锁死
+    # （真实表格）：别名层命中不了的写法，用原文精确锁死
     "档案编号": "contract_id",
     "回款金额": "paid_amount",
     "总开票次数": "invoice_count",
@@ -1089,7 +1089,7 @@ _RAW_HEADER_ALIASES = {
     "开票笔数": "invoice_count",
     "项目现实进度": "progress",
     "所属片区": "zone",
-    # 2026-11-20：这 5 列必须用「表头原文」锁死，不能只靠归一化别名。
+    # 这 5 列必须用「表头原文」锁死，不能只靠归一化别名。
     # 「合同额（元）」剥掉括号就是「合同额」，而 amount 的别名里有「合同额」——
     # 不锁原文的话它会被当成实际合同额，基数整体错 54 万（id=255 实测）。
     "合同额（元）": "amount_orig",
@@ -1283,7 +1283,7 @@ def api_pool_contracts_any(q: dict | None = None) -> dict:
     """
     q = q or {}
     _raw_pool = str(q.get("pool") or "").strip()
-    # 2026-11-19：先按**池名**精确匹配（用户改过名的池，名字才是准的），再按 key 归一。
+    # 先按**池名**精确匹配（用户改过名的池，名字才是准的），再按 key 归一。
     # 原来直接 _norm_pool 会把不认识的中文名一律归到金泽池 —— `?pool=池2` 拿到 250 条金泽数据，
     # 不报错、只是数错了；池不存在时也必须报错，不能悄悄回落。
     _named = {p["name"]: p["key"] for p in _pools_for()}
@@ -1306,7 +1306,7 @@ def api_pool_contracts_any(q: dict | None = None) -> dict:
     rows = [contract_brief(led, cfg, c, today)
             for c in sorted(led.contracts, key=_row_sort_key)
             if vis is None or c.contract_id in vis]
-    # 2026-12-01 QA 修复：**这个分支原来完全忽略 q** —— `/api/contracts?pool=ledger&q=xxx`
+    # QA 修复：**这个分支原来完全忽略 q** —— `/api/contracts?pool=ledger&q=xxx`
     # 会返回整池 250 条（不报错、只是数错），与不带 pool 的 `/api/contracts?q=xxx`
     # 行为不一致，脚本/第三方按池搜索时会被误导。现在与主分支同一口径（编号/名称/业主）。
     _kw = str(q.get("q") or "").strip().lower()
@@ -1392,7 +1392,7 @@ def _picker_row(b: dict) -> dict:
 
 
 def _api_contracts(q: dict | None = None) -> dict:
-    # 2026-11-19：显式带 pool 时转给通用实现。
+    # 显式带 pool 时转给通用实现。
     # 原来这个接口**根本不看 pool 参数**，`?pool=main` 也会返回金泽池的 250 条 ——
     # 不报错、只是数错了。晨越池目前走 /api/rm_contracts 才没暴露，属定时炸弹。
     if str((q or {}).get("pool") or "").strip():
@@ -1404,10 +1404,10 @@ def _api_contracts(q: dict | None = None) -> dict:
     if _deny:
         return _deny
     _vis = _visible_cids()          # None = 全可见，不过滤
-    # 2026-11-26：`fields=picker` —— 下拉框只要 5 个字段，返回体积降到约 1/14。
+    # `fields=picker` —— 下拉框只要 5 个字段，返回体积降到约 1/14。
     # 默认行为不变（不带该参数时仍是全量 brief），老前端与脚本不受影响。
     _want_picker = str((q or {}).get("fields") or "").strip() == "picker"
-    # 2026-11-27：删掉「选了库就只读那个库」的分支 —— 库已下线，池就是全部。
+    # 删掉「选了库就只读那个库」的分支 —— 库已下线，池就是全部。
     cfg, led = _load_all()
     today = date.today()
     # ---------- 2026-11-20：可选分页（不传 page 时行为与以前完全一致） ----------
@@ -1476,9 +1476,9 @@ def _api_contracts(q: dict | None = None) -> dict:
                      if _vis is None or c.contract_id in _vis]
     return {"contracts": ([_picker_row(b) for b in _final_briefs] if _want_picker else _final_briefs),
             # 动态列元信息（2026-10-20）：[{key,label,col_index}]，前端据此自动扩容展示/筛选/填充表
-            # 2026-10-21：只给**本池表里真实存在**的动态列（注册表里的幽灵列不再下发）
+            # 只给**本池表里真实存在**的动态列（注册表里的幽灵列不再下发）
             "extra_cols": _ext_cols_live("contracts", L.LEDGER_DIR),
-            # 2026-10-23：表格展示列 = 本池源表表头（用户口径「一切以我导入的为主」）
+            # 表格展示列 = 本池源表表头（用户口径「一切以我导入的为主」）
             "columns": _ledger_columns_all(L.LEDGER_DIR)}
 
 
@@ -1501,7 +1501,7 @@ def _set_contract_progress(data: dict, ledger_dir: Path) -> dict:
         return deny
     progress = str(data.get("progress", "") or "").strip()
     path = Path(ledger_dir) / "contracts.csv"
-    # 2026-11-10：删掉「文件不存在就报错」的判断 —— 库模式下台账目录没有 CSV，
+    # 删掉「文件不存在就报错」的判断 —— 库模式下台账目录没有 CSV，
     # 这个判断让「改项目进度」在转库之后 100% 不可用（实测报"台账合同表不存在"）。
     # repo.read_table 自己会按表名读库，文件在不在都不影响。
     with L.ledger_write_lock(Path(ledger_dir)):
@@ -1522,7 +1522,7 @@ def api_set_progress(data: dict) -> dict:
     _deny = _ledger_denied()
     if _deny:
         return _deny
-    # 2026-11-10：原来硬编码 `L.LEDGER_DIR`（池根）。数据进库后池根永远读不到行
+    # 原来硬编码 `L.LEDGER_DIR`（池根）。数据进库后池根永远读不到行
     # （CSV 时代池根就是空表），所以「改进度」在库模式下一直报「合同不存在」。
     # 按合同实际所在的库定位，与改字段/加节点同一套。
     _cid = str(data.get("contract_id", "") or "").strip()
@@ -1556,7 +1556,7 @@ def api_set_pool_progress(data: dict) -> dict:
 
 def api_add_pool_contract(data: dict) -> dict:
     """重名池新增合同：与主档同字段；编号留空 → 自动分配纯数字（001、002…，与第一个池同一套）。"""
-    # 2026-10-20：与主档同口径，只强制「项目名称」，日期/金额填了才校验、留空放行。
+    # 与主档同口径，只强制「项目名称」，日期/金额填了才校验、留空放行。
     required = ["name"]
     missing = [k for k in required if not str(data.get(k, "")).strip()]
     if missing:
@@ -1571,20 +1571,20 @@ def api_add_pool_contract(data: dict) -> dict:
             Decimal(str(data["amount"]))
         except Exception as e:
             return {"ok": False, "error": f"金额格式错误: {e}"}
-    # 2026-11-23：片区改为动态字典（`_zone_values`），**任何非空值都合法** ——
+    # 片区改为动态字典（`_zone_values`），**任何非空值都合法** ——
     # 不再是固定 8 项，所以这里只做归一（占位写法→无片区）和长度保护，不做白名单拒绝。
     _z = L.normalize_zone(str(data.get("zone", "") or ""))
     if len(_z) > 32:
         return {"ok": False, "error": f"所属片区名太长（{len(_z)} 字），最多 32 字"}
     data = dict(data); data["zone"] = _z
-    # 2026-10-23：非经营部/超管 录入的合同**自动归到自己名下**（owner=自己），
+    # 非经营部/超管 录入的合同**自动归到自己名下**（owner=自己），
     # 否则新建完他自己看不到这条（owner 为空只有经营部可见）。
     _s = repo.current_session()
     # 片区没填 → 用当前账号归属的片区（项目负责人/片区经理都可能是这种情形），
     # 否则片区经理看不到"片区内项目负责人写入的数据"（片区为空只对经营部可见）
     if not str(data.get("zone", "") or "").strip() and _s.zones:
         data["zone"] = _s.zones[0]
-    # 2026-10-23 用户权限口径（脑图）：「经营部 补充：新增晨越池数据【必须手动选片区】」。
+    # 用户权限口径（脑图）：「经营部 补充：新增晨越池数据【必须手动选片区】」。
     # 经营部/超管没有绑定片区（_s.zones 为空），走到这里 zone 仍为空就必须拒绝 ——
     # 片区经理取数靠「数据片区 = 我的绑定片区」，没标片区的记录他们永远看不到，
     # 等于这条数据静默只对经营部可见；与其事后发现漏了，不如提交时就拦住。
@@ -1600,7 +1600,7 @@ def api_add_pool_contract(data: dict) -> dict:
     with L.ledger_write_lock(POOL_DIR):
         rows = repo.read_table(path)
         typed = str(data.get("contract_id", "") or "").strip()
-        # 2026-11-28：编号与第一个池**完全同一套**（纯数字 001/002，无前缀），
+        # 编号与第一个池**完全同一套**（纯数字 001/002，无前缀），
         # 原来这里发 `num{n}`、docstring 还写着 `re{n}`，两套前缀一起废掉。
         _pool_ids = _pool_cid_rows("main")
         cid = typed or _next_cid([r.get(k) for r in _pool_ids
@@ -1634,7 +1634,7 @@ def api_add_pool_contract(data: dict) -> dict:
             if df != "sign_date" and str(row.get(df, "")).strip():
                 row[df] = _date_norm(row[df])
         row["source"] = "manual"      # 池内合同也是界面手动登记 → 序号后带「手」标（与主档一致）
-        row["company_id"] = _current_company_id()   # 2026-11-10 企业归属
+        row["company_id"] = _current_company_id()   # 企业归属
         row.setdefault("dispute_clause", "LITIGATION")
         row.setdefault("status", "ACTIVE")
         if not row.get("cp_type"):

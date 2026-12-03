@@ -96,7 +96,7 @@ def api_kb_status() -> dict:
     # 这是 fail closed 的代价，必须能一眼看见，否则就是「资料莫名搜不到」的悬案。
     names = list(_company_name_map().values())
     orphan = [t for t in tags if not any(t in n or n in t for n in names)]
-    # 2026-11-28：知识库页要能看出「索引里到底装了什么」—— 按 doc_id 聚合块数，
+    # 知识库页要能看出「索引里到底装了什么」—— 按 doc_id 聚合块数，
     # 再给索引文件的落盘大小。原来只有总数，看不出哪份文档占了多数、哪份没被读到。
     _detail: dict = {}
     for _ch in getattr(idx, "chunks", []):

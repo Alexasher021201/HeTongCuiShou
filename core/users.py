@@ -49,7 +49,7 @@ CROSS_COMPANY_ROLES = (ROLE_SUPER,)
 # **本企业内**全可见：超管 / 企业管理员 / 经营部 / 领导
 SEE_ALL_ROLES = (ROLE_SUPER, ROLE_ADMIN_ENT, ROLE_HQ, ROLE_LEADER)
 # 只读身份：能看、能导出，**不能改**。后端所有写接口统一在这一处拦。
-# 2026-11-10 用户口径：片区经理、项目负责人也并入只读 ——
+# 用户口径：片区经理、项目负责人也并入只读 ——
 #   「只能看被分配的项目，节点也能看，但不能删/改/创建」。
 READ_ONLY_ROLES = (ROLE_LEADER, ROLE_ZONE, ROLE_CLERK)
 
@@ -93,7 +93,7 @@ def _write(path: Path, rows: list[dict]) -> None:
 
 def load_users(ledger_dir: Path | str | None = None) -> list[dict]:
     p = path_of(ledger_dir)
-    # 2026-11-18：账号只存 MySQL。原来这里还有一段"库里读不到就退回 users.csv"的兜底，
+    # 账号只存 MySQL。原来这里还有一段"库里读不到就退回 users.csv"的兜底，
     # 那种兜底只会掩盖问题（库里明明没账号，却从容器里的旧文件读出一堆）——已删。
     import repo
     return repo.read_table(p, unscope=True)
@@ -104,16 +104,16 @@ def save_users(rows: list[dict], ledger_dir: Path | str | None = None) -> None:
 
 
 # ---------------------------------------------------------------- 内置超管
-# 2026-10-28 用户口径：「清理数据后这个初始账号还是在的」——
+# 用户口径：「清理数据后这个初始账号还是在的」——
 # 系统里**一个账号都没有**时（例如清空台账后 users.csv 被删），自动重建这个超管，
 # 不再走「初始化经营部管理员」页面。
-# 2026-11-09 用户口径：默认账号改成 superadmin，密码换成 18 位强口令。
+# 用户口径：默认账号改成 superadmin，密码换成 18 位强口令。
 # 口令支持用环境变量 HTCS_ADMIN_PASSWORD 覆盖（换库/交付时可先设变量再初始化，
 # 避免用代码里这个默认值）。格式要求：≥16 位，数字 + 大写 + 小写 三类齐全。
 BUILTIN_ADMIN = {
     "account": "superadmin",
     "password": os.environ.get("HTCS_ADMIN_PASSWORD", "CDkAW93vLjTwbQUTDR"),
-    # 2026-12-02：王凯煜已离职，换魏千翔（weiqianxiang）。
+    # 王凯煜已离职，换魏千翔（weiqianxiang）。
     # 这个 name 只是**新建账号时的默认显示名**，不影响库里已存在的账号。
     "name": "魏千翔",
 }
@@ -220,7 +220,7 @@ def upsert(user: dict, ledger_dir: Path | str | None = None) -> dict:
     if isinstance(zones, (list, tuple)):
         zones = "|".join(str(z).strip() for z in zones if str(z).strip())
     zones = str(zones or "")
-    # 2026-10-23 用户口径：**项目负责人与片区经理都可以配片区**
+    # 用户口径：**项目负责人与片区经理都可以配片区**
     #   · 片区经理：zones 决定"能看哪些片区"
     #   · 项目负责人：zones 只作**新建数据时的默认片区**（可见范围仍只有自己写的）
     # 超管/经营部看全部，不需要片区。

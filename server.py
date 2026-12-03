@@ -61,7 +61,7 @@ APP_STARTED_AT = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 # 前端启动时比对，**不一致就提示"后端未重启"** —— 避免"前端新、后端旧"静默降级。
 CAPS_VERSION = 3
 WEB_DIR = ROOT / "web"
-# 2026-12-03：这行被导入域的闭包误搬走过一次（`_decode_upload` 引用了它），
+# 这行被导入域的闭包误搬走过一次（`_decode_upload` 引用了它），
 # 表现是服务启动就 NameError: RUNTIME。基础设施常量（ROOT/RUNTIME/WEB_DIR/CFG_FILE/
 # ATTACH_DIR）不该跟着业务函数走 —— 搬迁脚本要加白名单。
 RUNTIME = ROOT / "runtime"
@@ -194,10 +194,10 @@ def mask(s: str) -> str:
 # ================================================================ 双池统计口径（2026-10-20）
 
 
-# 2026-11-24：`_EXT_KEY_CACHE` 已删 —— 取列 key 统一走 `L.ext_col_map(lib_id)`（按库缓存）。
+# `_EXT_KEY_CACHE` 已删 —— 取列 key 统一走 `L.ext_col_map(lib_id)`（按库缓存）。
 
 
-# 2026-11-24：「表头名 → 动态列 key」只有**一个**入口：`Contract.col(header)`（库 id 跟着对象走）。
+# 「表头名 → 动态列 key」只有**一个**入口：`Contract.col(header)`（库 id 跟着对象走）。
 # 原来这里有个 `_ext_key_of_header(header, lib_id=None)`，默认"全库首个命中"——跨库同名列
 # 会解析到别的库的 xN（主表池 250 份合同的未收款实测被写进「其他附件」列）。函数已删，
 # 实现落在 `ledger.ext_col_map(lib_id)`；确实没有库上下文的导入预演显式传 `0`。
@@ -227,7 +227,7 @@ def mask(s: str) -> str:
 #   ② 润达池 / 晨越池表格末尾加「节点」列：有节点＝蓝色按钮，点开二级菜单，
 #      每个节点一栏「确认收款」→ 该节点置已收款，合同「未付款」随之减去该节点金额。
 #   ③ **质保金不纳入金额**：不计入合计校验、不计入「未付」、缴纳与否都不动合同金额。
-# 2026-11-25：这两个常量与判据的定义搬到了 `ledger`（未收金额公共函数要用），
+# 这两个常量与判据的定义搬到了 `ledger`（未收金额公共函数要用），
 # 这里只做别名，**不要再写第二份字面量** —— 两处字符串一旦不同，质保金就悄悄算进金额。
 RETENTION_MARK = L.RETENTION_MARK   # 节点描述里出现「质保」即判定为质保金节点
 # 金额列的中文名（用于「已同步更新：已回款、未收款(实际)…」这类提示文案）
@@ -238,7 +238,7 @@ _MONEY_COL_CN = {
 }
 
 
-# 2026-11-30：节点审核**死链路**整体删除（`_notify_reviewers` / `api_node_requests` /
+# 节点审核**死链路**整体删除（`_notify_reviewers` / `api_node_requests` /
 # `api_node_request_review` 与对应两条路由）。2026-11-19 审核流本已下线、前端铃铛早就不调
 # 这两个接口，`node_request` 表恒空 —— 留着只会让人以为系统还有审批环节。
 # 表结构与 `core/node_requests.py` 保留（历史数据/回滚用），运行时不再 import。
@@ -288,7 +288,7 @@ HEADER_MAP_FILE = L.LEDGER_DIR / "_header_map.json"
 
 
 # ============================================================ 用户 / 权限 / 通知
-# 2026-10-23：经营部在这张表里分配「姓名 / 身份 / 片区」，保存即生效；
+# 经营部在这张表里分配「姓名 / 身份 / 片区」，保存即生效；
 # 降级（hq|zone → clerk）时片区授权一并收回，只能看自己录入的数据。
 # ⚠️ 登录尚未接入（下一步）：`_current_user_id()` 目前返回空 → 通知按「未登录」口径返回全部。
 
@@ -313,7 +313,7 @@ _LOCK_PHS = (_CID_PH, _NOTE_PH)
 # ================================================================ 驾驶舱数据筛选
 
 
-# 2026-11-30：`_queue_table()` / `_queue_table_scope()` 删除 —— 驾驶舱筛选框后来改成
+# `_queue_table()` / `_queue_table_scope()` 删除 —— 驾驶舱筛选框后来改成
 # 直接吃 `/api/collection_queue` 的实时投影，这两个函数从 2026-10-28 起就没有调用点
 # （全仓 grep 0 命中，`CQ.load_queue` 也随之只剩模块自身在用）。
 
@@ -359,7 +359,7 @@ def _dedup_any_cid(cid: str, exist_ids: set[str]) -> str:
     return cid
 
 
-# 2026-11-27：`_ensure_lib_dirs()` 删除。它唯一的职责是「lib 表有记录 → 磁盘补一个空目录」，
+# `_ensure_lib_dirs()` 删除。它唯一的职责是「lib 表有记录 → 磁盘补一个空目录」，
 # 因为旧读链靠扫描 `台账/库/*` 判断有哪些库。库下线后读链直接按 pool_key 查，磁盘目录
 # 与数据完整性彻底脱钩 —— 这个函数连同它要维护的那批空目录一起作废。
 
@@ -386,7 +386,7 @@ def _dedup_any_cid(cid: str, exist_ids: set[str]) -> str:
 BAD_CHARS = "\\/:*?\"<>|"
 
 
-# 2026-11-27 库概念下线：`_safe_lib()` / `_dir_of_contract()` / `_lib_dir()` 三个函数删除。
+# 库概念下线：`_safe_lib()` / `_dir_of_contract()` / `_lib_dir()` 三个函数删除。
 # 它们存在的唯一目的是「把库名拼成磁盘目录」，数据搬进 MySQL 后这条路径只做一件事：
 # 绕一圈回到池目录。现在调用点一律直接用 `_pool_dir(pool)`，少一次查库、少一个坑
 # （旧的 `_dir_of_contract` 在 db 模式下要查一次 `JOIN lib` 才敢返回目录）。
@@ -415,7 +415,7 @@ BAD_CHARS = "\\/:*?\"<>|"
 SCOPE_PUBLIC = "public"   # 登录前也可访问
 SCOPE_LOGIN = "login"     # 登录即可（含领导/片区经理/项目负责人这些只读身份）
 
-# 2026-11-13 用户口径（方案 B）：只读身份可以 POST 的接口白名单。
+# 用户口径（方案 B）：只读身份可以 POST 的接口白名单。
 # **这是唯一真相源** —— 通过 /api/me 的 `caps.readonly_allow` 下发给前端，
 # 前端不再自己硬编码一份。原来前后端各写一份，11-11 只给后端加了 /api/chat，
 # 前端那份没同步 → 领导在浏览器里点 AI 被本地拦掉、报 "read-only"，接口根本没发出去。
@@ -448,7 +448,7 @@ SCOPE_ENFORCE = str(os.environ.get("HTCS_SCOPE_ENFORCE", "")).strip() == "1"
 _SCOPE_EXTRA = {"/api/me": SCOPE_LOGIN,
                 "/api/attachment": SCOPE_LOGIN,
                 "/api/node_attachment": SCOPE_LOGIN,
-                # 2026-12-01：合同级附件下载（走字节流分支，权限在 api_contract_attach 里按合同可见性判）
+                # 合同级附件下载（走字节流分支，权限在 api_contract_attach 里按合同可见性判）
                 "/api/contract_attach": SCOPE_LOGIN}
 
 
@@ -527,7 +527,7 @@ ROUTES_POST = {
     "/api/settings/workbuddy_test": (SCOPE_SUPER, lambda b: wb_ping()),
     "/api/kb_rebuild": (SCOPE_SUPER, lambda b: api_kb_rebuild()),
     "/api/import": (SCOPE_WRITE, lambda b: api_import(b)),
-    # 2026-11-20：导入前预演（只读，不写库）。确认页靠它出「列名 → 字段」对照表。
+    # 导入前预演（只读，不写库）。确认页靠它出「列名 → 字段」对照表。
     "/api/import_preview": (SCOPE_WRITE, lambda b: api_import_preview(b)),
     "/api/collection_rebuild": (SCOPE_SUPER, lambda b: api_collection_rebuild(b)),
     # 重名池（独立台账）：与主档接口并行、互不影响（2026-10-16 用户口径）
@@ -546,7 +546,7 @@ ROUTES_POST = {
 ROUTES_GET = {
     # 容器存活探针（2026-10-22 上云）：**不读台账、不访问磁盘**，只回版本与运行信息，
     # 供 docker HEALTHCHECK / 负载均衡健康检查用；避免探针本身触发台账 IO。
-    # 2026-11-16：healthz 带上**进程启动时间**。用户报「我导出的和你导出的不一样」，
+    # healthz 带上**进程启动时间**。用户报「我导出的和你导出的不一样」，
     # 根因是改了 server.py 但 python 进程没重启（实测：进程 10:47 启动、代码 11:39 修改，
     # 跑的仍是改到一半的版本）。版本号看不出这个（同一个 1.2.15），启动时间能。
     "/healthz": (SCOPE_PUBLIC, lambda q: {"ok": True, "app": "合同催收管理系统",
@@ -562,7 +562,7 @@ ROUTES_GET = {
     "/api/notices": (SCOPE_LOGIN, lambda q: api_notices(q)),
     "/api/libraries": (SCOPE_LOGIN, lambda q: api_libraries(q)),
     "/api/overview": (SCOPE_LOGIN, lambda q: api_overview(q)),
-    # 2026-11-27：告警唯一出口（实时现算，按身份裁剪），与 overview / AI / 驾驶舱同一函数。
+    # 告警唯一出口（实时现算，按身份裁剪），与 overview / AI / 驾驶舱同一函数。
     # 这个路由是 SCOPE_LOGIN（只验登录不真拦），**权限靠 alerts_live 内部的 _visible_cids 裁剪**。
     "/api/alerts": (SCOPE_LOGIN, lambda q: {"alerts": alerts_dicts(q.get("scope"))}),
     "/api/dashboard_export": (SCOPE_LOGIN, lambda q: api_dashboard_export(q)),
@@ -665,7 +665,7 @@ class Handler(BaseHTTPRequestHandler):
             _echo = LG.candidates(str(getattr(self, "path", "")))
             if hit:
                 hit = [x for x in hit if x not in _echo]
-            # 2026-11-23 按行判（用户口径：金额/手机号也要拦住）：
+            # 按行判（用户口径：金额/手机号也要拦住）：
             # 响应里只要出现「看不见的那条合同」的标识（编号或主键）就拦，
             # 行出不去则行上的金额、手机号也出不去。判据走 JSON 结构，不做数字指纹，
             # 所以聚合行（KPI 合计）不会被误判。
@@ -680,7 +680,7 @@ class Handler(BaseHTTPRequestHandler):
                          if not (x.startswith("编号 ") and x[3:] in _echo)]
                 hit = sorted(set(hit) | set(_rows))
             LG.tick()
-            # 2026-11-20 任务二：金额 / 手机号指纹扫描。**只记账不拦人**（mode=warn）——
+            # 任务二：金额 / 手机号指纹扫描。**只记账不拦人**（mode=warn）——
             # 金额是纯数字，规则再严也可能误报，先跑日志观察，再决定要不要升 block。
             try:
                 _hv = LG.leaked_values(text, self._refs_for_guard())
@@ -720,7 +720,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, code: int, body, ctype: str = "application/json; charset=utf-8",
               headers: dict | None = None):
-        # 2026-12-02：统一出口记访问日志 —— 与 leak_guard 同一个位置，接口不必各自埋点。
+        # 统一出口记访问日志 —— 与 leak_guard 同一个位置，接口不必各自埋点。
         # 记的是**入参 code**；`_leak_check` 把 200 拦成 500 的情况也如实落盘。
         _t0 = getattr(self, "_t_req", None) or time.perf_counter()
         try:
@@ -731,7 +731,7 @@ class Handler(BaseHTTPRequestHandler):
     def _send_impl(self, code: int, body, ctype: str = "application/json; charset=utf-8",
                    headers: dict | None = None):
         raw = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
-        # 2026-11-19：GET 响应带 ETag，内容没变就回 304（不传正文）。
+        # GET 响应带 ETag，内容没变就回 304（不传正文）。
         # 前端刷新页面时能省掉重新下载几百 KB 的合同 JSON；数据一变哈希就变，自动失效。
         _etag = None
         try:
@@ -770,7 +770,7 @@ class Handler(BaseHTTPRequestHandler):
     PUBLIC_PREFIX = ("/styles.css", "/app.js", "/vendor/", "/favicon")
     # 「系统与设置」相关接口：**只有超级管理员**能调（2026-10-23 用户口径）
     SUPER_ONLY_PREFIX = ("/api/settings", "/api/kb_rebuild", "/api/users")
-    # 2026-11-10：企业管理员可以进「账号管理」这几个接口（只能管本企业，后端另有约束）
+    # 企业管理员可以进「账号管理」这几个接口（只能管本企业，后端另有约束）
     ENT_ADMIN_PATHS = ("/api/users", "/api/users_save", "/api/users_delete")
 
     def _auth_boot(self) -> dict | None:
@@ -871,25 +871,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {
                 "ok": True, "user": info,
                 "role_cn": U.ROLE_CN.get(role, ""),
-                # 2026-10-23：能力一律放在 caps 里，并带**接口契约版本**。
+                # 能力一律放在 caps 里，并带**接口契约版本**。
                 # 前端只看 caps 的**显式 false** 才隐藏东西；字段缺失＝后端是旧进程，界面保持完整。
                 "api_version": APP_VERSION,
                 "caps_version": CAPS_VERSION,
                 "caps": {"system": role in U.SYSTEM_ROLES or role == U.ROLE_ADMIN_ENT,
-                         # 2026-11-10：润达池对**所有登录身份**开放，靠行级片区过滤挡数据；
+                         # 润达池对**所有登录身份**开放，靠行级片区过滤挡数据；
                          # 字段保留（前端据此隐藏整块），但值恒真。
                          "ledger": True,
                          # 「一键导入 Excel」仍然只给经营部/企业管理员/领导/超管
                          "import": role in U.SEE_ALL_ROLES,
-                         # 2026-11-04：领导＝只读（能看、能导出、不能改）。
+                         # 领导＝只读（能看、能导出、不能改）。
                          # write 为显式 false，前端据此隐藏编辑入口；export 保持 true。
                          "write": role not in U.READ_ONLY_ROLES,
                          "export": True,
-                         # 2026-11-13 方案 B：只读身份可调用的 POST 接口白名单，**由后端下发**。
+                         # 方案 B：只读身份可调用的 POST 接口白名单，**由后端下发**。
                          # 前端不再自己硬编码一份（那两份曾经漂移，导致领导点 AI 被拦）。
                          # 以后放开新接口给只读身份，只改 RO_READONLY_ALLOW 即可。
                          "readonly_allow": list(RO_READONLY_ALLOW),
-                         # 2026-11-16：把前端剩下三处「自己看角色」的判断也收上来
+                         # 把前端剩下三处「自己看角色」的判断也收上来
                          # （用户口径：权限真相源只在后端，前端只能是副本）。
                          #   super_only  → 超管专属卡（云端模型/ima/WorkBuddy）、巡检、队列重建
                          #   drafts      → 「文书工作台」整个视图
@@ -898,7 +898,7 @@ class Handler(BaseHTTPRequestHandler):
                          "drafts": role not in U.NO_DRAFTS_ROLES,
                          "notice_super": role in U.NOTICE_SUPER_ROLES},
                 # 兼容旧前端：保留扁平字段
-                # 2026-11-10：企业管理员也要进「系统与设置」—— 他只能看到「权限分配」
+                # 企业管理员也要进「系统与设置」—— 他只能看到「权限分配」
                 # 那张卡（管本企业账号），云端模型/ima/WorkBuddy 由前端按 super-only 移除，
                 # 后端 /api/settings 仍然只给超管（见 SUPER_ONLY_PREFIX 那段闸门）。
                 "can_system": role in U.SYSTEM_ROLES or role == U.ROLE_ADMIN_ENT,
@@ -939,7 +939,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header("Location", r["redirect"])
                     self.end_headers()
                     return
-                # 2026-11-17 用户口径：凭证要在浏览器里**直接打开预览**，不是下载。
+                # 用户口径：凭证要在浏览器里**直接打开预览**，不是下载。
                 # `Content-Disposition: inline` 就是"当页面内容显示"的声明；
                 # 不设这个头时浏览器按默认行为下载（用户实测点附件变成下载）。
                 # 导出报表仍走 attachment（那是文件，应当下载），这里只改凭证预览。
@@ -956,7 +956,7 @@ class Handler(BaseHTTPRequestHandler):
                 r = api_node_attachment(q)
                 if not r.get("ok"):
                     return self._send(404, {"ok": False, "error": r.get("error", "凭证不存在")})
-                # 2026-11-18：COS 模式下走 body（服务端代转），本地模式走 path
+                # COS 模式下走 body（服务端代转），本地模式走 path
                 from urllib.parse import quote as _q2
                 _data = r.get("body") if r.get("body") is not None else Path(r["path"]).read_bytes()
                 return self._send(200, _data, r["ctype"],
@@ -1012,7 +1012,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
             except Exception as e:
                 return self._send(400, {"ok": False, "error": f"bad json: {e}"})
-            # 2026-10-23：会话 Cookie 是否打 Secure 标记，按「本次请求是不是 HTTPS」自动决定。
+            # 会话 Cookie 是否打 Secure 标记，按「本次请求是不是 HTTPS」自动决定。
             # 本机 HTTP 访问时不能打（浏览器会拒绝保存 → 登录不上）；
             # 上云后前面挂 nginx/反代做 TLS，只要反代传了 `X-Forwarded-Proto: https`，
             # 这里就自动带上 Secure，浏览器从此只会在加密连接里回传会话 Cookie。
@@ -1036,11 +1036,11 @@ class Handler(BaseHTTPRequestHandler):
             auth.logout(tok)
             return self._send(200, {"ok": True}, headers={"Set-Cookie": auth.clear_cookie_header()})
 
-        # 2026-11-04：只读身份（领导）—— 除「标记通知已读 / 导出报表」外，写接口一律拒绝。
+        # 只读身份（领导）—— 除「标记通知已读 / 导出报表」外，写接口一律拒绝。
         # 放在分发之前：界面上藏了按钮，直接调接口也一样拦得住。
         _ro_role = (self._login_info or {}).get("role", "")
         # 白名单见模块级 RO_READONLY_ALLOW —— 唯一真相源，同时通过 /api/me 下发给前端。
-        # 2026-11-10：/api/patrol 已从白名单移除（巡检会写备份与告警文件，只给超管）。
+        # /api/patrol 已从白名单移除（巡检会写备份与告警文件，只给超管）。
         if _ro_role in U.READ_ONLY_ROLES and u.path in ROUTES_POST                 and u.path not in RO_READONLY_ALLOW:
             _cn = U.ROLE_CN.get(_ro_role, _ro_role)
             return self._send(403, {"ok": False,
@@ -1055,7 +1055,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": f"bad json: {e}"})
         try:
             _r = ROUTES_POST[u.path][1](body)
-            # 2026-11-10 操作日志：在分发器统一记，新增接口自动覆盖，不靠各接口埋点。
+            # 操作日志：在分发器统一记，新增接口自动覆盖，不靠各接口埋点。
             # 记日志失败绝不影响业务（audit_log.add 内部已吞异常）。
             try:
                 _me = self._login_info or {}
@@ -1105,7 +1105,7 @@ class AppServer(ThreadingHTTPServer):
 
 
 def main() -> int:
-    # 2026-11-10：Windows 控制台是 GBK，启动日志里一旦出现 ⚠ 这类字符，
+    # Windows 控制台是 GBK，启动日志里一旦出现 ⚠ 这类字符，
     # print 会抛 UnicodeEncodeError，把整个启动打断（实测：目录核对提示 → 服务起不来）。
     # 这里只把编码错误换成占位符，不改输出编码，不影响中文正常显示。
     try:
@@ -1117,7 +1117,7 @@ def main() -> int:
     print(f"合同催收管理系统 {APP_VERSION}  →  http://{shown}:{PORT}  （监听 {HOST}:{PORT}）")
     print(f"数据目录: {ROOT}")
     _ensure_ledger_files()                    # 全新安装 / 数据清空后：先补空台账再开服
-    # 2026-10-30：走库模式先验连接，连不上就带原因退出（不静默回落 CSV）
+    # 走库模式先验连接，连不上就带原因退出（不静默回落 CSV）
     try:
         import db as _db
         _db.require()
@@ -1127,16 +1127,28 @@ def main() -> int:
         raise SystemExit(1)
 
     _ensure_ledger_files()
+    # 2026-12-03：审计日志从 `备份/` 迁到 `runtime/`（详情见 api/audit.py 的注释）。
+    # 老部署升级时把旧文件搬过来一次，否则设置页的「历史调用统计」会归零。
+    try:
+        _old_audit = ROOT / "备份" / "router_audit.jsonl"
+        _new_audit = ROOT / "runtime" / "router_audit.jsonl"
+        if _old_audit.exists() and not _new_audit.exists():
+            import shutil as _sh
+            _new_audit.parent.mkdir(parents=True, exist_ok=True)
+            _sh.copy2(_old_audit, _new_audit)
+            print("  审计日志已迁到 runtime/（旧的留在 备份/ 不再读取）")
+    except Exception as _e:
+        print(f"  ⚠ 审计日志迁移跳过：{type(_e).__name__}: {_e}")
     _ensure_builtin_admin()
     _purge_orphans()
-    # 2026-11-23：表头映射自检。健康就沉默；有问题只提醒不拦启动
+    # 表头映射自检。健康就沉默；有问题只提醒不拦启动
     # （2026-11-14 口径：附属产物坏了不能让整个系统起不来）。
     try:
         for _p in _header_map_selfcheck():
             print("  ⚠ 表头映射自检：" + _p)
     except Exception as _e:
         print(f"  ⚠ 表头映射自检未执行：{type(_e).__name__}: {_e}")
-    # 2026-11-24：跨库同名列自检。动态列 key 按库编号，同一表头名在不同库可能落在
+    # 跨库同名列自检。动态列 key 按库编号，同一表头名在不同库可能落在
     # 不同 xN —— 这不是故障（取列已按库作用域），但**新增库/新增列时的影响面**要看得见。
     try:
         _xl = _cross_lib_label_report()
@@ -1144,7 +1156,7 @@ def main() -> int:
             print("  ℹ " + _xl)
     except Exception as _e:
         print(f"  ⚠ 跨库列名自检未执行：{type(_e).__name__}: {_e}")
-    # 2026-11-10 多池：每个企业至少要有 池1/池2（幂等，老部署升级后自动补）
+    # 多池：每个企业至少要有 池1/池2（幂等，老部署升级后自动补）
     try:
         import repo_db as _rdb
         for _co in _rdb.db.rows("SELECT id FROM company"):

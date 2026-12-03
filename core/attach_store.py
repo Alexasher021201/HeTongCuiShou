@@ -66,7 +66,7 @@ def enabled() -> bool:
 def key_of(cid: str, fname: str, company_id: str = "") -> str:
     c = cfg()
     prefix = c["prefix"] if c else "htcs/附件"
-    # 2026-11-21：目录键从「纯合同编号」改为「企业 id + 合同编号」。
+    # 目录键从「纯合同编号」改为「企业 id + 合同编号」。
     # 编号允许跨企业重复，纯编号会让两家企业同编号合同的附件互串（P1）。
     # company_id 传空时保持旧行为（纯编号），供无企业上下文的调用兜底。
     base = f"{_safe(company_id)}/{_safe(cid)}" if company_id else _safe(cid)
@@ -111,7 +111,7 @@ def put(cid: str, fname: str, data: bytes, company_id: str = "") -> dict:
         return {"mode": "local", "path": p, "bytes": len(data)}
 
     key = "/" + key_of(cid, fname, company_id)
-    # 2026-11-18：上传时就把 Content-Disposition 写进对象元数据。
+    # 上传时就把 Content-Disposition 写进对象元数据。
     # 不写的话 COS 读回来默认 `attachment`，浏览器点开就变成下载，
     # 应用侧设的 inline 会被 COS 的响应头覆盖（实测 2026-11-18）。
     # 用 filename* 的 UTF-8 编码形式，中文名在保存时不会乱码。

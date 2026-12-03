@@ -39,7 +39,7 @@ import repo_db
 
 ROOT = Path(__file__).resolve().parent.parent
 ATTACH_DIR = ROOT / "附件"
-# 2026-12-03：放这里给各 api 模块用。server.py 里另有一份同值定义 ——
+# 放这里给各 api 模块用。server.py 里另有一份同值定义 ——
 # 它要 `RUNTIME.mkdir()`，而那行在 import api_base 之前，改成 import 会 NameError。
 RUNTIME = ROOT / "runtime"
 
@@ -65,7 +65,7 @@ def _vis_pair():
     if s.sees_all():
         _vis_cache.v = (_key, None, None)
         return None, None                 # 超管 / 后台作业：跨企业不过滤
-    # 2026-11-25 收口：可见名单只由 `repo.visible_pair()` 算，判据只剩 `repo.visible()` 一份。
+    # 收口：可见名单只由 `repo.visible_pair()` 算，判据只剩 `repo.visible()` 一份。
     # 这里原来自己重写了一遍「先企业、再片区」，与 repo 那份靠注释约定必须一致 ——
     # 实际已经分叉：空 `company_id` 行 repo 拒、这里放行（本库 0 条，所以没暴露）。
     # 逐「池 + 库」算：`read_table` 对池根返回空表（库名要从路径反推），直接传池根会算成空。
@@ -194,7 +194,7 @@ def _default_company_id() -> str:
     """默认企业（现有数据都在金泽）：没有登录上下文或超管未指定时兜底用。"""
     try:
         import repo_db
-        # 2026-11-10：不能只按 id 取第一个 —— 新建一家空企业后 id 更小，
+        # 不能只按 id 取第一个 —— 新建一家空企业后 id 更小，
         # 超管不带 company_id 的操作（建池/改池名）会落到那家空企业上（实测）。
         # 优先取「有合同的公司」，都没有才退回第一个。
         r = repo_db.db.rows(
@@ -243,7 +243,7 @@ def _attach_safe_name(name: str) -> str:
     return base
 
 
-# 2026-10-22 用户口径：「在已收款的下面加一个上传 pdf 按钮，里面存放 pdf 的」——
+# 用户口径：「在已收款的下面加一个上传 pdf 按钮，里面存放 pdf 的」——
 # 每个**已收款**的应收节点下面挂收款凭证 PDF。
 #
 # 存储位置：`receivables.csv` 的 `paid_attachment` 列（`;` 分隔的多个文件名），
@@ -254,7 +254,7 @@ def _attach_safe_name(name: str) -> str:
 NODE_ATTACH_COL = "paid_attachment"
 
 
-# 2026-10-26：所有「值 → 数值」的口径只在这里定义，别处一律调用 `_num_norm` / `_rate_norm`。
+# 所有「值 → 数值」的口径只在这里定义，别处一律调用 `_num_norm` / `_rate_norm`。
 #
 # ⚠️ `_UNIT_SCALES` **顺序敏感**：长单位必须排在短单位之前（「亿元」→「万元」→「千元」→「元」），
 #    否则「万元」会先被「元」命中，换算倍数变 1，金额差 1 万倍而无人察觉。
@@ -300,7 +300,7 @@ def _num_norm(val: str, unit: str = "") -> str:
         if name in s:
             scale = mult
             break
-    # 2026-11-03 用户口径：**不看表头声明的单位**，只在单元格自己写了「万元/亿元」时才换算。
+    # 用户口径：**不看表头声明的单位**，只在单元格自己写了「万元/亿元」时才换算。
     # 原因：表头写「（万元）」但某行其实填的是元、或者表头本身标错，整列会差 1 万倍，
     # 而且事后极难发现。程序不替用户猜单位，猜错一次就是灾难。
     # （`unit` 参数保留：调用方仍可传，只用于返回提示，不参与计算。）
@@ -317,7 +317,7 @@ def _num_norm(val: str, unit: str = "") -> str:
     return out or s
 
 
-# 2026-10-20 用户拍板（推翻旧「重名池」）：删掉重名池，改建两个**对等**的池 ——
+# 用户拍板（推翻旧「重名池」）：删掉重名池，改建两个**对等**的池 ——
 #   ① 润达池（`台账/`，即原「合同主档」，编号 CY-#### 或源表自带编号）；
 #   ② 主表池（`台账/主表池/`，财务主表等导入进去的池，编号沿用源表自带编号，无编号则 num1/num2…）。
 # 两个池字段结构、登记、修改、节点、筛选能力**完全一致**，导入时可选择进哪个池。
@@ -580,7 +580,7 @@ def _pool_label(pool_key: str, company_id: str = "") -> str:
                 "SELECT name FROM pool WHERE company_id=%s AND pool_key=%s", (cid, k)) or ""
     except Exception:
         name = ""
-    # 2026-12-03 修：**查询失败不写缓存**。
+    # **查询失败不写缓存**。
     # 原来这行是 `_POOL_LABEL_CACHE[ck] = str(name) or k` —— 把「DB 瞬时不可用 / 企业
     # 还没初始化」时的回落值（就是 pool_key 本身）缓存到进程结束。表现是界面一直显示
     # 「main合同数据」「ledger」这类内部 key 而不是「晨越池」「润达池」，**重启才好**，

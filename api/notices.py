@@ -211,11 +211,11 @@ def api_notice_send(data: dict) -> dict:
     sender = str(me.get("name") or me.get("owner_key") or "")
     ts = time.strftime("%Y-%m-%d %H:%M:%S")     # 仍要用于返回给前端的 time 字段，勿删
     title = f"项目通知：{name[:30]}"
-    # 2026-11-13 用户口径：正文里不要再带一遍时间 ——
+    # 用户口径：正文里不要再带一遍时间 ——
     # 通知列表本身已经显示「发送时间」，正文再写一次会重复两行。
     # 只留发送人姓名 + 内容。
     body = f"{sender}：" + chr(10) + text
-    # 2026-11-13 用户口径：接收部门由前端勾选（经营部/公司领导/企业管理员/超管）。
+    # 用户口径：接收部门由前端勾选（经营部/公司领导/企业管理员/超管）。
     # 服务端**再校验一次角色** —— 经营部就算伪造 depts:["super"] 也发不到超管。
     _depts = data.get("depts")
     if _depts is None:

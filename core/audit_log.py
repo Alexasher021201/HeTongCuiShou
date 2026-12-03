@@ -49,12 +49,12 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "/api/company_del_request": ("申请删除企业", "company"),
     "/api/company_del_review": ("确认/取消删除企业", "company"),
     "/api/pool_save": ("新建池/改池名", "pool"),
-    # 2026-11-28 用户口径「已删除的没法看」：删除类接口原来散落在 ACTIONS 外面，
+    # 用户口径「已删除的没法看」：删除类接口原来散落在 ACTIONS 外面，
     # 删了池/收款明细/我方信息，日志里一条都没有。删除必须留痕，且要能看出删的是谁。
     "/api/pool_del": ("删除池", "pool"),
     "/api/node_payment_del": ("删除收款明细", "node"),
     "/api/app_company_del": ("删除我方信息", "settings"),
-    # 2026-11-28 补齐：这三条接口原来没进 ACTIONS，日志里显示成 /api/xxx 给业务人看不懂
+    # 齐：这三条接口原来没进 ACTIONS，日志里显示成 /api/xxx 给业务人看不懂
     "/api/import_preview": ("解析导入文件", "contract"),
     "/api/node_payment_add": ("新增收款明细", "node"),
     "/api/settings/test": ("测试模型连接", "settings"),
@@ -82,7 +82,7 @@ SKIP = {"/api/login", "/api/logout", "/api/notice_read", "/api/notices_read",
 _SENSITIVE = re.compile(r"(pass|pwd|secret|token|api_?key|salt|authorization)", re.I)
 _B64_FIELDS = {"file_b64", "content_b64", "pdf_b64"}
 
-# 2026-11-12：详情的键名一律转中文 —— 日志是给人看的，
+# 详情的键名一律转中文 —— 日志是给人看的，
 # `{"node_id": "..."}` 这种只有写代码的才读得懂。
 _KEY_CN = {
     "contract_id": "合同编号", "contract_name": "合同名称", "contract": "合同",
@@ -159,7 +159,7 @@ def _target(body: dict, result: dict) -> tuple[str, str]:
     if not isinstance(result, dict):
         result = {}
     tid = ""
-    # 2026-11-12：加 node_id —— 删凭证失败那条 body 里只有 node_id 没有 contract_id，
+    # 加 node_id —— 删凭证失败那条 body 里只有 node_id 没有 contract_id，
     # 原来「对象」列永远是空的，等于把最关键的信息丢了（节点编号本身就含合同号）。
     for k in ("contract_id", "contract", "user_id", "request_id",
               "node_id", "path", "account", "pool", "key", "id"):
@@ -239,7 +239,7 @@ def add(*, path: str, user: dict, body, result, company_id: str, company_name: s
         _has_before = isinstance(result, dict) and isinstance(result.get("before"), dict) and bool(result["before"])
         # 有「改动 A → B」时，请求体里的 changes 就重复了，跳过不输出
         detail = summarize(body, skip=("changes",) if _has_before else ())
-        # 2026-11-12：改动类操作把「原值 → 新值」放最前面 —— 详情被截断时，
+        # 改动类操作把「原值 → 新值」放最前面 —— 详情被截断时，
         # 最有用的这段也要先看到。旧值由 _apply_edit_row 顺手带回（不额外查库）。
         if isinstance(result, dict) and isinstance(result.get("before"), dict) and result["before"]:
             _ap = result.get("applied") if isinstance(result.get("applied"), dict) else {}
@@ -256,7 +256,7 @@ def add(*, path: str, user: dict, body, result, company_id: str, company_name: s
             "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
             "company_id": str(company_id or ""),
             "company_name": str(company_name or ""),
-            # 2026-11-12：操作人所属企业快照 —— 企管只看「本公司的人」时按这个过滤
+            # 操作人所属企业快照 —— 企管只看「本公司的人」时按这个过滤
             "user_company_id": str(user.get("company_id") or ""),
             "user_id": str(user.get("user_id") or ""),
             "user_name": str(user.get("name") or user.get("owner_key") or ""),
@@ -317,14 +317,14 @@ def query(company_id: str, limit: int = 100, q: str = "",
         where.append("user_id=%s")
         args.append(mine_user_id)
     if days and days > 0:
-        # 2026-11-28：表头「时间」筛选 —— 1=今天 / 7=近七天 / 30=近三十天（含今天）
+        # 表头「时间」筛选 —— 1=今天 / 7=近七天 / 30=近三十天（含今天）
         where.append("ts >= %s")
         args.append((date.today() - timedelta(days=days - 1)).isoformat() + " 00:00:00")
     if role:
         where.append("role=%s")
         args.append(role)
     if action:
-        # 2026-11-28：表头「操作」筛的是中文名（「删除池」），而库里老行存的是
+        # 表头「操作」筛的是中文名（「删除池」），而库里老行存的是
         # /api/pool_del、新行存中文，同一个动作两种写法。这里按中文名反查出
         # 所有等价写法一起匹配，否则筛完一条都不剩。
         variants = {action}

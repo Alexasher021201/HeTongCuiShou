@@ -80,7 +80,7 @@ def rule_from_config(cfg_interest: dict, contract) -> InterestRule:
 def compute_overdue_interest(principal: Decimal, start: date, end: date,
                              rule: InterestRule) -> Decimal:
     """简单利息，全程 Decimal，精度 2 位；end<start 返回 0；DISABLED（暂不计息）恒返回 0。"""
-    if rule.kind == "DISABLED":                 # 2026-10-15 用户口径：暂不计利息
+    if rule.kind == "DISABLED":                 # 用户口径：暂不计利息
         return Decimal("0")
     if end <= start or principal <= 0:
         return Decimal("0")

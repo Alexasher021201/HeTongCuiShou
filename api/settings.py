@@ -71,7 +71,7 @@ def api_users() -> dict:
     rows = U.load_users()
     my_cid = str(me.get("company_id") or "")
     is_super = me.get("role") == U.ROLE_SUPER
-    # 2026-11-10：企业管理员只看得到本企业账号；超管看全部
+    # 企业管理员只看得到本企业账号；超管看全部
     if not is_super:
         rows = [u for u in rows if str(u.get("company_id") or "") == my_cid]
     items = [U.public_view(u) for u in rows]
@@ -257,7 +257,7 @@ def api_users_delete(data: dict) -> dict:
     uid = str(data.get("user_id", "") or "").strip()
     if not uid:
         return {"ok": False, "error": "缺少 user_id"}
-    # 2026-10-23：不许删掉最后一个启用的超管
+    # 不许删掉最后一个启用的超管
     guard = _guard_last_super(uid, new_status=U.ST_DISABLED)
     if guard:
         return guard
@@ -330,7 +330,7 @@ def _company_delete_now(cid: str) -> dict:
             with conn.cursor() as cur:
                 # 池配置跟着企业走：企业删了要一并清掉，否则 pool 表留孤儿行
                 cur.execute("DELETE FROM pool WHERE company_id=%s", (cid,))
-                # 2026-11-27：lib 表下线后，表头字典/扩展列的级联清理由这里接管。
+                # lib 表下线后，表头字典/扩展列的级联清理由这里接管。
                 # 删企业有「必须空企业」闸门（无合同），所以这三张表只会有字典类残留。
                 cur.execute("DELETE FROM header_map WHERE company_id=%s", (cid,))
                 cur.execute("DELETE FROM ext_col WHERE company_id=%s", (cid,))

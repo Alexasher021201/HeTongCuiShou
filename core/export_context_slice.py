@@ -55,13 +55,13 @@ def export_context_slice(contract_id: str, led: Ledger, today: date | None = Non
                      f"（满两年按竣工日+2 年届满日起算；与页面/台账同一口径）"
                      f" | 合同未付 {summary.get('unpaid') or ''}")
     lines += ["", "[应收节点]（下面每行是**节点级**天数：自该节点应付日/竣工日起算）"]
-    # 2026-11-26：按**内部主键**取节点与动作 —— 两池同编号时按编号会把两份合同的
+    # 按**内部主键**取节点与动作 —— 两池同编号时按编号会把两份合同的
     # 节点/催收流水一起塞进模型上下文（实测 id8 与 id508 同编号，切片里出现两套节点）。
     _ref = int(getattr(c, "id", 0) or 0)
     _nodes = led.nodes_of_ref(_ref) if _ref else led.nodes_of(contract_id)
     for n in sorted(_nodes, key=lambda x: (x.due_date or date.max, x.node_id)):
         eff = resolve_due_date(n, c)                # 无应付日时按项目现实进度兜底
-        od_text = overdue_days_text(n, c, today)    # 2026-10-16：已竣工无验收日 → 「天数不详」
+        od_text = overdue_days_text(n, c, today)    # 已竣工无验收日 → 「天数不详」
         tail = ""
         if node_is_overdue(n, c, today):
             # 与 patrol.py / 文书同一口径：有日期显示 N 天，无日期显示「天数不详」
@@ -70,7 +70,7 @@ def export_context_slice(contract_id: str, led: Ledger, today: date | None = Non
         lines.append(
             f"  {n.node_id} | {n.desc} | 应付 {_d2(n.amount)} | 到期 "
             f"{n.due_date.isoformat() if n.due_date else '未定'} | 已付 {_d2(n.paid_amount)} | "
-            # 2026-11-27：状态现算（与下一行的逾期天数同一判据）。原来写 `n.status` 是库里的
+            # 状态现算（与下一行的逾期天数同一判据）。原来写 `n.status` 是库里的
             # 落库值，只有巡检会刷新 → 会出现「状态 NOT_DUE | 节点逾期 36 天」这种自相矛盾的行。
             f"未付 {_d2(n.unpaid)} | 状态 {node_status(n, c, today)}" + tail)
     lines += ["", "[动作流水]（append-only）"]
