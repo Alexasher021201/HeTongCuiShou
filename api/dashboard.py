@@ -55,7 +55,8 @@ from api_base import (NODE_ATTACH_COL, POOL_DIR, ROOT, _POOL_KEY_RE, _POOL_LABEL
                       _guard_contract_write, _is_retention, _key_aliases, _ledger_denied,
                       _load_all, _load_pool, _norm_pool, _num_norm, _pool_dir, _pool_label,
                       _pool_label_clear, _pool_of_dir, _pools_for, _read_csv_dicts, _ref_int,
-                      _strip_num_symbols, _vis_cache, _vis_pair, _visible_cids, _visible_refs)
+                      _safe_name, _strip_num_symbols, _vis_cache, _vis_pair, _visible_cids,
+                      _visible_refs)
 
 # 用户拍板：两个池（润达池 / 晨越池）字段结构完全一致；首页 KPI / 驾驶舱 / 巡检统计
 # 默认「合算」= 两池合并，可切「台账」/「主表」单独看。scope 三态：all / ledger / main。
