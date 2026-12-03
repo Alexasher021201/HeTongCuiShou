@@ -70,6 +70,7 @@ RUNTIME.mkdir(exist_ok=True)
 ATTACH_DIR = ROOT / "附件"
 import attach_store          # noqa: E402  附件存储（COS / 本地，按环境变量自动选择）
 import access_log as ACL     # noqa: E402  访问日志 / 吞掉的异常（2026-12-02，见 core/access_log.py）
+from diagnostics import _cross_lib_label_report, _header_map_selfcheck, _purge_orphans
 from api_base import (POOL_DIR, NODE_ATTACH_COL, _POOL_KEY_RE, _UNIT_SCALES, _vis_cache,
                       _alias_hit, _attach_safe_name, _contract_ref_of, _contract_row_for_write,
                       _current_company_id, _db_pool_rows, _default_company_id,
@@ -411,84 +412,6 @@ HEADER_MAP_FILE = L.LEDGER_DIR / "_header_map.json"
 # 这次故障在界面上只表现成「列名莫名其妙不对 / 状态全变待审核」，日志里一个字都没有，
 # 是用户肉眼发现的。与其下次再靠肉眼，不如启动时自己说一句：健康就沉默，不健康就列出来。
 
-def _nk_label(s) -> str:
-    """表头名归一（去所有空白/换行）—— 列名比对的唯一口径，与 `_ext_cols_from_header` 一致。"""
-    return re.sub(r"\s+", "", str(s or ""))
-
-
-def _header_map_selfcheck() -> list[str]:
-    """表头档案 vs 动态列注册表的一致性检查。**只报告，不修、不拦启动**。
-
-    查三类问题（都是这次故障的真实形态）：
-      ① 同一池同一 idx 挂了两列（展示顺序错乱、排序不稳定）；
-      ② 档案里的动态列（std 为空）在注册表找不到同名 label（这列的值取出来是空）；
-      ③ 注册表里的标准列不在 `CONTRACT_COLS` 里（写库会直接报列不存在）。
-    返回问题清单，空 = 健康。
-    """
-    problems: list[str] = []
-    if not _header_map_in_db():
-        return problems
-    try:
-        import repo_db
-        for r in repo_db.db.rows(
-                "SELECT company_id, pool_key, idx, COUNT(*) n, "
-                "GROUP_CONCAT(raw ORDER BY id SEPARATOR ' | ') raws "
-                "FROM header_map GROUP BY company_id, pool_key, idx HAVING COUNT(*) > 1"):
-            problems.append(f"{r['company_id']}/{r['pool_key']} 池第 {r['idx']} 列挂了 "
-                            f"{r['n']} 个表头：{r['raws']}")
-        reg: dict[tuple[str, str], set[str]] = {}
-        for r in repo_db.db.rows(
-                "SELECT company_id, pool_key, label FROM ext_col WHERE tbl='contracts'"):
-            reg.setdefault((str(r["company_id"]), str(r["pool_key"])), set()).add(
-                _nk_label(r["label"]))
-        for r in repo_db.db.rows(
-                "SELECT company_id, pool_key, raw FROM header_map "
-                "WHERE std IS NULL OR std=''"):
-            _k = (str(r["company_id"]), str(r["pool_key"]))
-            if _nk_label(r["raw"]) not in reg.get(_k, set()):
-                problems.append(
-                    f"{_k[0]}/{_k[1]} 池的动态列「{r['raw']}」在注册表里没有 key，"
-                    f"这列的值会读成空")
-        for r in repo_db.db.rows(
-                "SELECT DISTINCT std FROM header_map WHERE std IS NOT NULL AND std<>''"):
-            if str(r["std"]) not in L.CONTRACT_COLS:
-                problems.append(f"表头档案里的标准列「{r['std']}」不是台账字段，写回会报错")
-    except Exception as exc:
-        problems.append(f"自检执行失败：{type(exc).__name__}: {exc}")
-    return problems
-
-
-def _cross_lib_label_report() -> str:
-    """跨池同名列的影响面（**提示，不是故障**）。2026-11-24。
-
-    动态列 key 按池编号，同一表头名在不同池可能落到不同 `xN`（本地 2 个池实测 17 个，
-    例如「未收款」润达池=`x21`、晨越池=`x15`）。取列现在一律走 `Contract.col()` 带池作用域，
-    所以它本身不出错；但**新增池/新增列时**要能立刻看到"哪些列名跨池不一致"，
-    免得下次又有人写一个"首个命中"的取法。返回一行摘要，空 = 没有跨池同名列。
-    """
-    if not _header_map_in_db():
-        return ""
-    try:
-        import repo_db
-        # label → {池: {列号集合}}：只有「跨池且列号不一致」才算问题，
-        # 同池内部的同名重复由 `_header_map_selfcheck` 的 ① ② 管。
-        by: dict[str, dict[str, set[str]]] = {}
-        for r in repo_db.db.rows(
-                "SELECT label, col_key, pool_key FROM ext_col WHERE tbl='contracts'"):
-            by.setdefault(_nk_label(r["label"]), {}).setdefault(
-                str(r["pool_key"]), set()).add(str(r["col_key"] or ""))
-        multi = {k: v for k, v in by.items()
-                 if len({kk for s in v.values() for kk in s}) > 1}
-        if not multi:
-            return ""
-        sample = "、".join(
-            f"{k}({'/'.join(f'{p}:{sorted(s)[0]}' for p, s in sorted(v.items()))})"
-            for k, v in list(multi.items())[:3])
-        return (f"跨池同名但列号不同的表头 {len(multi)} 个（如 {sample}）；"
-                f"取列一律用 Contract.col()，别用「首个命中」")
-    except Exception:
-        return ""
-
 
 # ============================================================ 动态列自动扩容（2026-10-20）
 # 用户口径（逐字）：「导入的数据自动扩容表头/多个展示栏的列+筛选功能/填充表/合同节点表的栏也
@@ -565,34 +488,6 @@ def _supers() -> list[dict]:
     """当前所有启用中的超管（按角色实时查，新建账号自动包含）。"""
     return [u for u in U.load_users()
             if u.get("role") == U.ROLE_SUPER and u.get("status") != U.ST_DISABLED]
-
-
-def _purge_orphans() -> None:
-    """清掉"主人已经不在"的残留行（2026-11-10 回归发现）。
-
-    删除账号/企业时不会级联删通知和池配置，跑多轮测试后攒出：
-      · pool 里挂着已删除企业的两行（池1/池2）
-      · notice 里发给已删除账号的权限通知
-    这里在启动时做一次幂等清理；只删**确定失效**的行，不动任何业务数据。
-    """
-    try:
-        import repo_db
-        with repo_db.db.tx() as conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE p FROM pool p LEFT JOIN company c ON c.id=p.company_id "
-                            "WHERE c.id IS NULL")
-                cur.execute("DELETE n FROM notice n LEFT JOIN app_user u ON u.user_id=n.to_user "
-                            "WHERE n.to_user<>'' AND u.user_id IS NULL")
-                # 2026-11-27：lib 表下线后，池/企业不存在的表头字典与扩展列也成了孤儿，
-                # 一并清掉（同样只删「确定失效」的行，不碰任何业务数据）。
-                cur.execute("DELETE h FROM header_map h LEFT JOIN pool p "
-                            "ON p.company_id=h.company_id AND p.pool_key=h.pool_key "
-                            "WHERE p.pool_key IS NULL")
-                cur.execute("DELETE e FROM ext_col e LEFT JOIN pool p "
-                            "ON p.company_id=e.company_id AND p.pool_key=e.pool_key "
-                            "WHERE p.pool_key IS NULL")
-    except Exception:
-        pass
 
 
 def api_pool_save(data: dict) -> dict:
