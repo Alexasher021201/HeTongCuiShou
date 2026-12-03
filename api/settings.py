@@ -27,7 +27,9 @@ import repo_db
 import users as U
 from compute import disp_contract_no, disp_node_no
 
+from api.drafts import (CFG_FILE, _companies_of, app_of, load_cfg)
 from api_base import (_current_company_id, _default_company_id, _pools_for)
+
 def _zone_values(company_id: str = "", limit: int = 2000) -> list[str]:
     """本企业合同里**实际出现过**的片区值（去重，按使用次数降序）。
 
@@ -270,3 +272,219 @@ def api_libraries(q: dict | None = None) -> dict:
     return {"ok": True, "pool": str((q or {}).get("pool") or "ledger"),
             "libs": [], "total": 0,
             "note": "库概念已下线，一个池就是一个数据容器"}
+
+
+# ---------------------------------------------------------------- 企业删除 / 配置保存（2026-12-03 第十一批）
+def del_company(name: str, uid: str) -> dict:
+    """从该账号的下拉栏里删掉一条（右边那个叉）。只删记录，不动已生成的草稿。
+
+    允许删到空 —— 那是用户的明确选择，别自作聪明把预置名单又塞回来。
+    为了区分「删空了」和「从没用过」，这里写 `[]` 而不是 del 键。
+    """
+    nm = str(name or "").strip()
+    cur = load_cfg()
+    box = cur.setdefault("app", {}).setdefault("companies", {})
+    lst = [x for x in _companies_of(cur, uid) if str(x.get("name") or "").strip() != nm]
+    box[uid or ""] = lst
+    L.write_text_atomic(CFG_FILE, json.dumps(cur, ensure_ascii=False, indent=2))
+    return app_of(uid)
+
+
+def _company_delete_guard(cid: str) -> tuple[str, str]:
+    """能不能删这个企业 → (企业名, 拒绝原因)。原因空串 = 可以删。
+
+    三闸：存在 / 至少留一个企业 / 名下无合同无账号无库。**绝不级联删数据**。
+    """
+    import repo_db
+    row = repo_db.db.rows("SELECT id, name FROM company WHERE id=%s", (cid,))
+    if not row:
+        return "", "企业不存在（可能已被删除）"
+    name = str(row[0].get("name") or cid)
+    if len(repo_db.db.rows("SELECT id FROM company")) <= 1:
+        return name, "系统至少要保留一个企业，不能删最后一个"
+    c = (_company_counts().get(cid) or {"contracts": 0, "users": 0, "pools": 0})
+    parts = []
+    if c["contracts"]:
+        parts.append(f"{c['contracts']} 条合同")
+    if c["users"]:
+        parts.append(f"{c['users']} 个账号")
+    if c["pools"]:
+        parts.append(f"{c['pools']} 个池")
+    if parts:
+        return name, (f"「{name}」下还有 {'、'.join(parts)}，不能删除。"
+                      f"请先迁走/清空这些数据，或改为「停用」。")
+    return name, ""
+
+
+def _company_snapshot(cid: str) -> str:
+    """发起申请那一刻的数据量快照，写进留痕（"0 合同 / 0 账号 / 0 库"）。"""
+    c = (_company_counts().get(cid) or {"contracts": 0, "users": 0, "pools": 0})
+    return f"{c['contracts']} 合同 / {c['users']} 账号 / {c['pools']} 个池"
+
+
+def _company_delete_now(cid: str) -> dict:
+    """真正执行删除（只被审批通过那条路调用）。"""
+    import repo_db
+    try:
+        with repo_db.db.tx() as conn:
+            with conn.cursor() as cur:
+                # 池配置跟着企业走：企业删了要一并清掉，否则 pool 表留孤儿行
+                cur.execute("DELETE FROM pool WHERE company_id=%s", (cid,))
+                # 2026-11-27：lib 表下线后，表头字典/扩展列的级联清理由这里接管。
+                # 删企业有「必须空企业」闸门（无合同），所以这三张表只会有字典类残留。
+                cur.execute("DELETE FROM header_map WHERE company_id=%s", (cid,))
+                cur.execute("DELETE FROM ext_col WHERE company_id=%s", (cid,))
+                cur.execute("DELETE FROM company WHERE id=%s", (cid,))
+    except Exception as e:
+        return {"ok": False, "error": f"删除企业失败：{e}"}
+    return {"ok": True, "deleted": cid}
+
+
+def _supers() -> list[dict]:
+    """当前所有启用中的超管（按角色实时查，新建账号自动包含）。"""
+    return [u for u in U.load_users()
+            if u.get("role") == U.ROLE_SUPER and u.get("status") != U.ST_DISABLED]
+
+
+def api_company_del_request(data: dict) -> dict:
+    """POST /api/company_del_request —— 发起「删企业」申请（2026-11-10 用户口径）。
+
+    只给超管；要求**二次输入企业名**完全一致；空企业才让发起。
+    发起后不删任何东西，只写一条 company_request + 给所有超管发一条站内通知，
+    必须有人在铃铛里点「确认删除」才真删 —— 这就是用户要的「二次输入 + 通知确认留痕」。
+    """
+    me = auth.get_request_user() or {}
+    if me.get("role") != U.ROLE_SUPER:
+        return {"ok": False, "error": "只有超级管理员可以删除企业"}
+    cid = str(data.get("id", "") or "").strip()
+    confirm = str(data.get("confirm_name", "") or "").strip()
+    if not cid:
+        return {"ok": False, "error": "缺少企业 id（请刷新页面重试）"}
+    name, deny = _company_delete_guard(cid)
+    if deny:
+        return {"ok": False, "error": deny}
+    if confirm != name:
+        return {"ok": False, "error": f"企业名对不上：请输入「{name}」四个字原样确认"}
+    old = CQ.pending_for(cid)
+    if old:
+        return {"ok": False, "error": f"「{name}」已经有一条待确认的删除申请，请到铃铛里处理"}
+    me_name = str(me.get("name") or me.get("owner_key") or "")
+    req = CQ.add(company_id=cid, company_name=name, confirm_text=confirm,
+                 snapshot=_company_snapshot(cid),
+                 requester_id=str(me.get("user_id") or ""), requester_name=me_name)
+    # 通知所有超管（含发起人自己 —— 铃铛里点确认才是真正的"最后一下"）
+    for u in _supers():
+        try:
+            N.add(str(u.get("user_id") or ""),
+                  f"待确认：删除企业「{name}」",
+                  f"{me_name} 申请删除企业「{name}」（当前 {req.get('snapshot')}）。"
+                  f"确认无误请点「确认删除」，点「取消」则作废。此操作不可恢复。",
+                  kind="co_del_req", link="coreq:" + str(req.get("request_id") or ""))
+        except Exception:
+            pass
+    return {"ok": True, "request": req,
+            "message": f"已提交，请到右上角铃铛里点「确认删除」才会真正删除「{name}」"}
+
+
+def api_company_del_review(data: dict) -> dict:
+    """POST /api/company_del_review {request_id, approve} —— 铃铛里点确认/取消。
+
+    只有超管能批；批准那一刻**重新**跑一遍三闸（申请是空的、批准前被塞了数据 → 拒绝）。
+    """
+    me = auth.get_request_user() or {}
+    if me.get("role") != U.ROLE_SUPER:
+        return {"ok": False, "error": "只有超级管理员可以确认删除企业"}
+    rid = str(data.get("request_id") or "").strip()
+    approve = bool(data.get("approve"))
+    req = CQ.get(rid)
+    if not req:
+        return {"ok": False, "error": "申请不存在"}
+    if req.get("status") != CQ.ST_PENDING:
+        return {"ok": False, "error": "这条申请已经处理过了"}
+    cid = str(req.get("company_id") or "")
+    name = str(req.get("company_name") or cid)
+    if approve:
+        _nm, deny = _company_delete_guard(cid)
+        if deny:
+            return {"ok": False, "error": deny}
+        res = _company_delete_now(cid)
+        if not res.get("ok"):
+            return res
+    reviewer = str(me.get("name") or me.get("owner_key") or "")
+    row = CQ.update(rid, status=(CQ.ST_APPROVED if approve else CQ.ST_REJECTED),
+                    reviewer_id=str(me.get("user_id") or ""),
+                    reviewer_name=reviewer, reviewed_at=CQ._now(),
+                    note=str(data.get("note") or ""))
+    try:
+        N.add(str(req.get("requester_id") or ""),
+              (f"企业「{name}」已删除" if approve else f"删除「{name}」已取消"),
+              f"{reviewer} {'确认删除' if approve else '取消了'}企业「{name}」。",
+              kind="co_del_res", link="settings")
+    except Exception:
+        pass
+    return {"ok": True, "status": row.get("status"), "deleted": cid if approve else "",
+            "reviewer_name": reviewer, "companies": _companies_for(me)}
+
+
+_CO_NAME_CACHE: dict[str, str] = {}
+
+
+def _company_name_of(cid: str) -> str:
+    """企业名（给日志做快照；企业被删后日志里仍有名字）。"""
+    cid = str(cid or "").strip()
+    if not cid:
+        return ""
+    if cid in _CO_NAME_CACHE:
+        return _CO_NAME_CACHE[cid]
+    name = ""
+    try:
+        import repo_db
+        r = repo_db.db.rows("SELECT name FROM company WHERE id=%s", (cid,))
+        if r:
+            name = str(r[0].get("name") or "")
+    except Exception:
+        name = ""
+    if name:                       # 空名不缓存：企业可能是刚建的，下次再查
+        _CO_NAME_CACHE[cid] = name
+    return name
+
+
+def save_cfg(user: dict) -> dict:
+    """通用设置保存。空串会被跳过（刻意如此：保护密钥，避免前端空提交把 API Key 抹掉）。
+    我方信息不走这里 —— 见 save_app()。"""
+    cur = load_cfg()
+    for k, v in user.items():
+        if isinstance(v, dict) and isinstance(cur.get(k), dict):
+            for kk, vv in v.items():
+                if vv not in (None, ""):
+                    cur[k][kk] = vv
+        else:
+            cur[k] = v
+    L.write_text_atomic(CFG_FILE, json.dumps(cur, ensure_ascii=False, indent=2))
+    return cur
+
+
+def save_app(patch: dict, uid: str) -> dict:
+    """保存我方信息（文书工作台那一行），只动 `uid` 这个账号自己的名单。
+
+    语义 = 「把这一组（公司全称 / 联系人 / 电话）存进我的下拉栏，并设为当前」：
+      · 同名（去首尾空白后完全相同）→ 覆盖联系人电话，提到最前；
+      · 没见过 → 新增一条放最前；
+      · 公司全称留空 → 不写（没名字的条目在下拉栏里是一行空白，删都点不准）。
+
+    不复用 save_cfg 的原因：save_cfg 跳过空串（「联系人清不掉」），而这里联系人/电话
+    必须能显式写空 —— 换一家公司、对方对接人不同，就是要把旧的清掉。
+    """
+    name = str(patch.get("company_name") or "").strip()
+    contact = str(patch.get("contact") or "").strip()
+    phone = str(patch.get("phone") or "").strip()
+    cur = load_cfg()
+    box = cur.setdefault("app", {}).setdefault("companies", {})
+    lst = _companies_of(cur, uid)
+    if name:
+        lst = [x for x in lst if str(x.get("name") or "").strip() != name]
+        lst.insert(0, {"name": name, "contact": contact, "phone": phone,
+                       "at": datetime.now().strftime("%Y-%m-%d %H:%M")})
+        box[uid or ""] = lst
+        L.write_text_atomic(CFG_FILE, json.dumps(cur, ensure_ascii=False, indent=2))
+    return app_of(uid)

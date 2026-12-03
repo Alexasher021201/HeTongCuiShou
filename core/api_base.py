@@ -555,6 +555,9 @@ _safe_name = L.safe_name        # 文件名净化（与 ledger.safe_name 同一�
 _POOL_LABEL_CACHE: dict = {}   # (企业id, 池key) -> 显示名；池改名/增删后由 _pool_label_clear() 清
 
 
+
+
+
 def _pool_label(pool_key: str, company_id: str = "") -> str:
     """池的**显示名**：唯一来源 = `pool` 表，取不到才回落到 pool_key 本身。
 
