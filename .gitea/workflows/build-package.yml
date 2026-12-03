@@ -1,0 +1,144 @@
+# 合同催收管理系统 —— Gitea Actions 工作流
+#
+# 触发：
+#   push 到 main  → 构建镜像 → 打成一个可下载的部署包（Actions 运行页「产物」区）
+#   push 标签 v*  → 额外：把包推到云服务器，只重启 app 容器并做健康检查
+#   手动           → 在仓库 Actions 页点「运行工作流」
+#
+# 前置（缺一不可，见 文档/待办与沿革.md）：
+#   1. 仓库设置里已勾选「启用仓库 Actions」；
+#   2. 有一个注册好的 runner 在线，且它的标签里包含 ubuntu-latest
+#      （推荐 runner 5-dind 镜像，自带 docker，job 内可直接 docker build）；
+#   3. runner 能访问 192.168.100.2:3000、docker.io（或 BASE_IMAGE 里的镜像站）、
+#      github.com（actions/checkout 从这里拉；内网不通就改用下面的注释方案）；
+#   4. 自动部署还需要 5 个仓库 Secret，见文件末尾说明。
+#
+# 产物（约 48MB）：
+#   htcs-<版本>-deploy.tar.gz        解压即 deploy.sh 可用的整套部署包（含镜像 tar.gz）
+#   htcs-<版本>-deploy.tar.gz.sha256 校验值
+
+name: build-package
+run-name: 构建 ${{ gitea.ref_name }} @ ${{ gitea.sha }}
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  APP_NAME: htcs
+  # 国内机器直连 docker.io 常超时；云上 runner 保持官方地址即可
+  BASE_IMAGE: python:3.12-slim-bookworm
+
+jobs:
+  build-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      # 内网 runner 拉不到 github.com 时，删掉上面两步，换成：
+      #   - name: 1. 检出代码
+      #     run: |
+      #       git clone --depth 1 \
+      #         "http://x-access-token:${{ gitea.token }}@192.168.100.2:3000/${{ gitea.repository }}.git" .
+
+      - name: 2. 读取版本号（唯一来源 version.txt）
+        run: |
+          VER="$(tr -d ' \t\r\n' < version.txt)"
+          case "$VER" in
+            ''|*[!0-9.]*)
+              echo "version.txt 内容不合法：[$VER]"; exit 1 ;;
+          esac
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "构建版本 = $VER"
+
+      - name: 3. 标签与版本号一致性检查
+        if: startsWith(gitea.ref, 'refs/tags/v')
+        env:
+          REF_NAME: ${{ gitea.ref_name }}
+        run: |
+          TAG="${REF_NAME#v}"
+          if [ "$TAG" != "$VER" ]; then
+            echo "标签 v$TAG 与 version.txt($VER) 不一致：先跑 tools/set_version.py 再打标签"; exit 1
+          fi
+          echo "标签与版本号一致：$VER"
+
+      - name: 4. 构建应用镜像
+        run: |
+          docker build --build-arg BASE_IMAGE="$BASE_IMAGE" \
+            -t "$APP_NAME:$VER" -t "$APP_NAME:latest" .
+          docker image inspect "$APP_NAME:$VER" --format '镜像已生成：{{.Id}}'
+
+      - name: 5. 导出镜像（docker save）
+        run: |
+          docker save "$APP_NAME:$VER" | gzip -6 > "htcs-$VER.tar.gz"
+          ls -lh "htcs-$VER.tar.gz"
+
+      - name: 6. 组装部署包
+        run: |
+          set -e
+          rm -rf out && mkdir -p out/sql
+          cp "htcs-$VER.tar.gz" out/
+          cp deploy/deploy.sh deploy/ci-remote-upgrade.sh deploy/docker-compose.yml \
+             deploy/Caddyfile deploy/反代配置.txt out/
+          cp -a deploy/.env.example out/.env.example
+          cp sql/01_schema.sql out/sql/
+          cp version.txt out/
+          tar -czf "htcs-$VER-deploy.tar.gz" -C out .
+          sha256sum "htcs-$VER-deploy.tar.gz" > "htcs-$VER-deploy.tar.gz.sha256"
+          cat "htcs-$VER-deploy.tar.gz.sha256"
+
+      - name: 7. 上传发布包（运行页可下载）
+        uses: actions/upload-artifact@v3
+        with:
+          name: htcs-${{ env.VER }}
+          path: |
+            htcs-${{ env.VER }}-deploy.tar.gz
+            htcs-${{ env.VER }}-deploy.tar.gz.sha256
+          retention-days: 30
+
+      # ── 自动部署（可选）：只在打 v* 标签、且配了 Secret 时才真跑 ──
+      # 需要仓库 Secret：DEPLOY_HOST、DEPLOY_USER、DEPLOY_SSH_KEY（私钥全文）
+      # 可选：DEPLOY_PORT（默认 22）、DEPLOY_PATH（默认 /opt/apps/htcs）
+      # 要求 DEPLOY_USER 能免密 sudo（NOPASSWD）——/opt/apps/htcs 属 root，不可直写。
+      - name: 8. 发布到云服务器
+        if: startsWith(gitea.ref, 'refs/tags/v')
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -eu
+          if [ -z "${DEPLOY_HOST:-}" ] || [ -z "${SSH_KEY:-}" ]; then
+            echo "未配置 DEPLOY_HOST / DEPLOY_SSH_KEY，本次只产出发布包，跳过自动部署"
+            exit 0
+          fi
+          PORT="${DEPLOY_PORT:-22}"
+          USER_AT="${DEPLOY_USER:-root}@${DEPLOY_HOST}"
+          TARGET="${DEPLOY_PATH:-/opt/apps/htcs}"
+
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          ssh-keyscan -p "$PORT" -H "$DEPLOY_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null || true
+          SSH="ssh -p $PORT -i $HOME/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+
+          echo "→ 上传发布包到 $USER_AT:$TARGET/releases/"
+          $SSH "$USER_AT" "sudo -n mkdir -p '$TARGET/releases' '$TARGET/backups'"
+          scp -P "$PORT" -i "$HOME/.ssh/deploy_key" -o StrictHostKeyChecking=accept-new \
+            "htcs-$VER-deploy.tar.gz" "$USER_AT:/tmp/"
+          $SSH "$USER_AT" "sudo -n mv -f '/tmp/htcs-$VER-deploy.tar.gz' '$TARGET/releases/'"
+
+          echo "→ 远端升级（解包 → load → 切 tag → 只重启 app → 健康检查）"
+          $SSH "$USER_AT" "sudo -n bash -s -- $VER" < deploy/ci-remote-upgrade.sh
+
+      - name: 9. 结果摘要
+        if: always()
+        run: |
+          echo "版本：${VER:-未知}"
+          echo "作业状态：${{ job.status }}"
