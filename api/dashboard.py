@@ -47,7 +47,15 @@ from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
 from api.contracts import _overdue_status, _row_sort_key, contract_brief
 from api.nodes import _load_pool          # 读单池完整台账（两池口径见 _ledger_for_scope）
 
-from api_base import (ROOT, POOL_DIR, NODE_ATTACH_COL, _POOL_KEY_RE, _UNIT_SCALES, _vis_cache, _alias_hit, _attach_safe_name, _contract_ref_of, _contract_row_for_write, _current_company_id, _db_pool_rows, _default_company_id, _ensure_contract_visible, _ensure_pool_files, _ext_col_keys, _guard_contract_write, _key_aliases, _ledger_denied, _norm_pool, _num_norm, _pool_dir, _pool_of_dir, _pools_for, _ref_int, _strip_num_symbols, _vis_pair, _visible_cids, _visible_refs, _date_norm, _dec_or_zero, _is_retention, _load_all, _read_csv_dicts, _ensure_ledger_files)
+from api_base import (NODE_ATTACH_COL, POOL_DIR, ROOT, _POOL_KEY_RE, _UNIT_SCALES, _alias_hit,
+                      _attach_safe_name, _contract_ref_of, _contract_row_for_write,
+                      _current_company_id, _date_norm, _db_pool_rows, _dec_or_zero,
+                      _default_company_id, _ensure_contract_visible, _ensure_ledger_files,
+                      _ensure_pool_files, _ext_col_keys, _guard_contract_write, _is_retention,
+                      _key_aliases, _ledger_denied, _load_all, _load_pool, _norm_pool,
+                      _num_norm, _pool_dir, _pool_of_dir, _pools_for, _read_csv_dicts,
+                      _ref_int, _strip_num_symbols, _vis_cache, _vis_pair, _visible_cids,
+                      _visible_refs)
 
 # 用户拍板：两个池（润达池 / 晨越池）字段结构完全一致；首页 KPI / 驾驶舱 / 巡检统计
 # 默认「合算」= 两池合并，可切「台账」/「主表」单独看。scope 三态：all / ledger / main。

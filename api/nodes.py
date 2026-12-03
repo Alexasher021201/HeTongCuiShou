@@ -44,7 +44,15 @@ import users as U
 from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
                      rule_from_config, statute_days_remaining)
 
-from api_base import (ROOT, POOL_DIR, NODE_ATTACH_COL, _POOL_KEY_RE, _UNIT_SCALES, _vis_cache, _alias_hit, _attach_safe_name, _contract_ref_of, _contract_row_for_write, _current_company_id, _db_pool_rows, _default_company_id, _ensure_contract_visible, _ensure_pool_files, _ext_col_keys, _guard_contract_write, _key_aliases, _ledger_denied, _norm_pool, _num_norm, _pool_dir, _pool_of_dir, _pools_for, _ref_int, _strip_num_symbols, _vis_pair, _visible_cids, _visible_refs, _date_norm, _dec_or_zero, _is_retention, _load_all, _read_csv_dicts, _ensure_ledger_files)
+from api_base import (NODE_ATTACH_COL, POOL_DIR, ROOT, _POOL_KEY_RE, _UNIT_SCALES, _alias_hit,
+                      _attach_safe_name, _contract_ref_of, _contract_row_for_write,
+                      _current_company_id, _date_norm, _db_pool_rows, _dec_or_zero,
+                      _default_company_id, _ensure_contract_visible, _ensure_ledger_files,
+                      _ensure_pool_files, _ext_col_keys, _guard_contract_write, _is_retention,
+                      _key_aliases, _ledger_denied, _load_all, _load_pool, _norm_pool,
+                      _num_norm, _pool_dir, _pool_of_dir, _pools_for, _read_csv_dicts,
+                      _ref_int, _strip_num_symbols, _vis_cache, _vis_pair, _visible_cids,
+                      _visible_refs)
 
 def _next_node_id(cid: str, rows: list[dict], ref: int | str | None = None) -> str:
     """节点编号自动顺延：`{合同编号}#{合同id}-01`、`-02`…
@@ -1092,10 +1100,6 @@ def _recalc_contract_money(crow: dict, nodes: list[dict], ref=0) -> dict:
 ATTACH_SEP = ";"
 
 
-def _load_pool():
-    """读晨越池台账（独立目录，与润达池 `_load_all` 完全并行、互不影响）。"""
-    _ensure_pool_files()
-    return L.load_ledger(POOL_DIR)
 
 
 def api_add_pool_receivable(data: dict) -> dict:

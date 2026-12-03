@@ -45,7 +45,7 @@ from api.nodes import (_load_pool, _node_rows_for, _recompute_node_paid, _rows_o
                        _sync_contract_money)
 from api_base import (ROOT, _alias_hit, _contract_ref_of, _date_norm, _ensure_contract_visible,
                       _ensure_pool_files, _ext_col_keys, _guard_contract_write, _ledger_denied,
-                      _load_all, _norm_pool, _num_norm, _pool_dir, _read_csv_dicts)
+                      _load_all, _load_pool, _norm_pool, _num_norm, _pool_dir, _read_csv_dicts)
 
 
 

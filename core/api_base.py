@@ -539,6 +539,30 @@ def _date_norm(val: str) -> str:
     return d.isoformat() if d else ""
 
 
+# ---------------------------------------------------------------- 读台账（唯一入口，2026-12-03 收拢）
+# 原来 `_load_pool` 住 api/nodes.py、`_load_pool_ledger` 住 api/attachments.py ——
+# 「怎么读一份台账」这种最基础的动作，散落在业务模块里，别的地方要用只能猜它在哪。
+# 现在统一在这里：读单池、读按池指定的台账，都只走这两个函数。
+
+def _load_pool():
+    """读晨越池台账（独立目录，与润达池 `_load_all` 完全并行、互不影响）。"""
+    _ensure_pool_files()
+    return L.load_ledger(POOL_DIR)
+
+
+def _load_pool_ledger(pool):
+    """按池读**完整台账**（合同 + 节点 + 动作）。main → 晨越池；其余 → 润达池。
+
+    ⚠️ 与「统计口径」的 `_ledger_for_scope` 是两回事：那条是给 KPI/驾驶舱做两池**合算**用的，
+    这条只取**一个池**，给「动作留痕/动作日志」这类必须落在具体某个池的写读路径用。
+    ⚠️ 2026-11-27：去掉 `lib` 参数。原来「必须带上库，否则读池根得到空台账」的坑随库一起消失。
+    """
+    if _norm_pool(pool) == "main":
+        return _load_pool()
+    _ensure_ledger_files()
+    return L.load_ledger()
+
+
 def _read_csv_dicts(path: Path, unscope: bool = False) -> list[dict]:
     """读台账 CSV 为 dict 列表（表头外的多余列丢弃）。
 

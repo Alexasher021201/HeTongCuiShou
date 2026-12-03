@@ -39,14 +39,14 @@ from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
                      rule_from_config, statute_days_remaining)
 
 from api.dashboard import (_sub_visible)
+from api.nodes import ATTACH_SEP   # 附件列分隔符（唯一实现在 nodes）
 from api.edit import (_apply_edit_row)
 from api_base import (NODE_ATTACH_COL, _alias_hit, _attach_safe_name, _current_company_id,
                       _ensure_contract_visible, _ensure_ledger_files, _ext_col_keys,
-                      _guard_contract_write, _ledger_denied, _norm_pool, _pool_dir, _pools_for,
-                      _visible_cids, _visible_refs)
+                      _guard_contract_write, _ledger_denied, _load_pool, _load_pool_ledger,
+                      _norm_pool, _pool_dir, _pools_for, _visible_cids, _visible_refs)
 
 
-from api.nodes import ATTACH_SEP, _load_pool
 
 
 
@@ -551,14 +551,3 @@ def api_node_attachment(q: dict) -> dict:
     return {"ok": True, "path": p, "name": fname, "ctype": "application/pdf"}
 
 
-def _load_pool_ledger(pool):
-    """按池读**完整台账**（合同 + 节点 + 动作）。main → 晨越池；其余 → 润达池。
-
-    ⚠️ 与「统计口径」的 `_ledger_for_scope` 是两回事：那条是给 KPI/驾驶舱做两池**合算**用的，
-    这条只取**一个池**，给「动作留痕/动作日志」这类必须落在具体某个池的写读路径用。
-    ⚠️ 2026-11-27：去掉 `lib` 参数。原来「必须带上库，否则读池根得到空台账」的坑随库一起消失。
-    """
-    if _norm_pool(pool) == "main":
-        return _load_pool()
-    _ensure_ledger_files()
-    return L.load_ledger()
