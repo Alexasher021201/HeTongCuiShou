@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import attach_store
+import audit_log as AL
 import auth
 import company_requests as CQ
 import notices as N
@@ -27,7 +28,9 @@ import repo_db
 import users as U
 from compute import disp_contract_no, disp_node_no
 
-from api_base import (ROOT, _visible_cids)
+from api.settings import (_companies_for)
+
+from api_base import (ROOT, _default_company_id, _visible_cids)
 def _alerts() -> list[dict]:
     """读 `台账/alerts_pending.json` —— **巡检审计产物，禁止再对外出数字**（2026-11-27 铁律 25）。
 
@@ -130,3 +133,125 @@ def api_audit() -> dict:
                     stats["today"]["failed"] += 1
             rows.append(r)
     return {"stats": stats, "rows": rows[-20:]}
+
+
+# ---------------------------------------------------------------- 操作日志查询（2026-12-03 第九批）
+# 与上面的「审计统计 / 泄露记录 / 巡检」同属"看系统发生了什么"，所以归在这个模块。
+def _audit_company(me: dict, path: str, body, result) -> str:
+    """这条日志算在哪家企业名下。
+
+    超管跨企业 → 记到**目标企业**（新建企业记新企业、删企业记被删的那家），
+    这样"按公司分类"才有意义；其他身份记自己企业。
+    """
+    role = str(me.get("role") or "")
+    cid = str(me.get("company_id") or "")
+    if role != U.ROLE_SUPER:
+        return cid
+    b = body if isinstance(body, dict) else {}
+    r = result if isinstance(result, dict) else {}
+    for k in ("company_id",):
+        if b.get(k):
+            return str(b[k])
+    if path.startswith("/api/company"):
+        if isinstance(r.get("company"), dict) and r["company"].get("id"):
+            return str(r["company"]["id"])
+        if r.get("deleted"):
+            return str(r["deleted"])
+        if b.get("id"):
+            return str(b["id"])
+    if isinstance(r.get("company"), dict) and r["company"].get("id"):
+        return str(r["company"]["id"])
+    return cid or _default_company_id()
+
+
+def _audit_days(v) -> int:
+    """表头「时间」筛选：只接受 1 / 7 / 30 三档，其余当「不限」。"""
+    try:
+        n = int(str(v or "0").strip())
+    except Exception:
+        return 0
+    return n if n in (1, 7, 30) else 0
+
+
+def api_audit_events(q: dict | None = None) -> dict:
+    """GET /api/audit_events?company=&limit=&q= —— 操作日志（2026-11-10 用户口径）。
+
+    · 企业管理员：只能看**本企业**，切不了公司；
+    · 超级管理员：可看**所有企业**，按公司分组，默认只显示一家（有合同的第一家）。
+    """
+    me = auth.get_request_user() or {}
+    role = str(me.get("role") or "")
+    if role not in (U.ROLE_SUPER, U.ROLE_ADMIN_ENT):
+        return {"ok": False, "error": "只有企业管理员或超级管理员可以查看操作日志",
+                "events": [], "companies": [], "company_id": ""}
+    q = q or {}
+    # 2026-11-12：只看我自己（超管可跨企业，企管仍限本企业）
+    mine = str(q.get("mine") or "").strip() in ("1", "true", "on")
+    my_cid = str(me.get("company_id") or "")
+    if role == U.ROLE_ADMIN_ENT:
+        cid = my_cid
+        if not cid:
+            return {"ok": True, "events": [], "companies": [], "company_id": "",
+                    "can_switch": False, "limit": 100, "mine": mine}
+    elif mine:
+        # 超管勾「只看我自己」→ 不限企业，看自己在所有企业做过的操作
+        cid = ""
+    else:
+        cid = str(q.get("company") or "").strip() or _default_company_id()
+        known = {c["id"] for c in _companies_for(me)}
+        if cid and cid not in known:
+            cid = _default_company_id()
+    try:
+        limit = int(q.get("limit") or 100)
+    except Exception:
+        limit = 100
+    limit = max(1, min(limit, 500))
+    qs = str(q.get("q") or "").strip()
+    # 2026-11-12 用户口径（两次确认后的最终版）：
+    #   · 企管能看到**本企业名下的所有操作** —— 包括超管对本企业做的
+    #     （超管不属于任何企业，但他的操作落在被操作企业名下，这对企管是有效信息）；
+    #   · 企管看不到**别家企业**的任何记录。
+    # 所以按「业务归属企业」过滤，不按操作人企业。`user_company_id` 字段保留备用。
+    _mine_uid = str(me.get("user_id") or "") if mine else ""
+    events = AL.query(cid, limit=limit, q=qs,
+                      mine_user_id=_mine_uid,
+                      result=str(q.get("result") or "").strip(),
+                      role=str(q.get("role") or "").strip(),
+                      action=str(q.get("action") or "").strip(),
+                      target_type=str(q.get("target_type") or "").strip(),
+                      user_id=str(q.get("user_id") or "").strip(),
+                      days=_audit_days(q.get("days")))
+    # 2026-11-28：历史行里 action 存的是接口路径（补映射之前写的），渲染成「/api/pool_del」
+    # 这种给业务人看不懂的东西。这里按 ACTIONS 再翻一次，翻不到才原样保留。
+    for _e in events:
+        _a = str(_e.get("action") or "")
+        if _a.startswith("/api/"):
+            _e["action"] = AL.ACTIONS.get(_a, (_a,))[0]
+    counts = AL.count_by_company()
+    comps = []
+    for c in _companies_for(me):
+        info = counts.get(c["id"]) or {}
+        comps.append({"id": c["id"], "name": c["name"],
+                      "count": int(info.get("count") or 0), "deleted": False})
+    # 企业被删了，但日志要留痕 —— 用快照名字补一项「已删除企业」，**只有超管**能看到。
+    # ⚠️ 不能补给企管：那等于把别家企业的名字和日志条数透给他（实测踩过）。
+    # 2026-11-28 用户口径：下拉里出现「out_company（已删除）」这种残留项，删干净。
+    # 企业下拉只列**当前真实存在**的企业；历史日志里指向已不存在企业的记录，
+    # 让它随企业一起沉底，不再单独造一项（info["name"] 为空时还会把内部 id 露出来）。
+    total = len(events) if mine else int((counts.get(cid) or {}).get("count") or 0)
+    # 表头筛选的可选值（2026-11-28）。动作按「中文名」聚合 —— 历史行存的是接口路径，
+    # 同一个动作会同时出现「删除池」和「/api/pool_del」两个值，必须合并。
+    try:
+        fv = AL.facets(cid, _mine_uid)
+    except Exception:
+        fv = {"actions": [], "roles": [], "targets": [], "users": []}
+    _am = {}
+    for _it in fv.get("actions") or []:
+        _v = str(_it.get("v") or "")
+        _cn = AL.ACTIONS.get(_v, (_v,))[0] if _v.startswith("/api/") else _v
+        _am[_cn] = int(_am.get(_cn) or 0) + int(_it.get("n") or 0)
+    fv["actions"] = [{"v": k, "n": v} for k, v in
+                     sorted(_am.items(), key=lambda kv: -kv[1])]
+    return {"ok": True, "company_id": cid, "events": events, "companies": comps,
+            "can_switch": role == U.ROLE_SUPER, "limit": limit, "total": total,
+            "mine": mine, "query": qs, "facets": fv}
