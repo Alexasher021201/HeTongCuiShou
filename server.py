@@ -75,6 +75,20 @@ from api_base import (POOL_DIR, NODE_ATTACH_COL, _POOL_KEY_RE, _UNIT_SCALES, _vi
                       _guard_contract_write, _key_aliases, _ledger_denied, _norm_pool,
                       _num_norm, _pool_dir, _pool_of_dir, _pools_for, _ref_int,
                       _strip_num_symbols, _vis_pair, _visible_cids, _visible_refs)
+from api.audit import (_alerts, api_audit, api_leak_audit, api_patrol)
+from api.contracts import (_contract_choices, api_contract_nos, api_contract_search)
+from api.drafts import (_CID_INLINE_RE, _CID_PH, _DRAFT_NOTE_RE, _FIELDS_HEADER_RE,
+                        _NOTE_HEADER_RE, _NOTE_PH, _draft_normalize, _draft_path_or_none,
+                        _draft_tokenize_cid, api_draft_delete, api_drafts, api_read_draft)
+from api.kb import (_company_name_map, _kb_name_cache, _kb_scope_companies, api_kb_rebuild,
+                    api_kb_search, api_kb_status)
+from api.notices import (_attach_notice_targets, _current_user_id, api_notices,
+                         api_notices_read)
+from api.settings import (LAST_SUPER_ERR, _active_super_count, _companies_for, _company_counts,
+                          _ensure_default_pools, _guard_last_super, _require_hq, _zone_values,
+                          api_companies, api_company_requests, api_company_save, api_libraries,
+                          api_pools, api_users, api_users_delete)
+
 
 ATTACH_MAX_BYTES = 64 * 1024 * 1024      # 单个附件上限 64MB（2026-10-19 用户口径：由 32MB 提到 64MB）
 
@@ -1754,61 +1768,6 @@ def _clip_ledger(led, vis=None, refs=_UNSET):
     return L.Ledger(contracts=[c for c in led.contracts if _ok_contract(c)],
                     receivables=[r for r in led.receivables if _sub_visible(r, vis, refs)],
                     actions=[a for a in led.actions if _sub_visible(a, vis, refs)])
-
-
-def _alerts() -> list[dict]:
-    """读 `台账/alerts_pending.json` —— **巡检审计产物，禁止再对外出数字**（2026-11-27 铁律 25）。
-
-    这个函数现在只允许两处调用：
-      ① `api_patrol_run`（「立即巡检」跑完 patrol 后回读自己刚写下的结果）；
-      ② 审计 / 排查脚本。
-    任何页面、接口、AI 问答要告警数，一律走 `alerts_live()` —— 否则立刻退回到
-    「快照 188 vs 实时 225」那套两源分叉（改代码时务必自己盯住这一点）。
-    """
-    p = L.LEDGER_DIR / "alerts_pending.json"
-    if p.exists():
-        try:
-            al = json.loads(p.read_text(encoding="utf-8"))["alerts"]
-        except Exception:
-            return []
-        # 2026-10-23：按身份过滤（合同号为空的系统级告警保留）
-        vis = _visible_cids()
-        if vis is not None:
-            al = [a for a in al
-                  if not str(a.get("contract_id") or "").strip()
-                  or str(a.get("contract_id")) in vis]
-        return al
-    return []
-
-
-def api_patrol() -> dict:
-    """跑巡检子进程（独立解释器，与命令行行为完全一致）。默认全量（all 合算两池）。
-
-    🚨 2026-11-10 隔离补漏：巡检输出是**全量**告警流水（合同号 + 未付金额 + 逾期天数），
-    而 `/api/patrol` 又在只读白名单里 —— 片区经理点一下就能拿到全公司 71 条。
-    现在只给管理侧（超管/企管/经营部/领导）；片区/项目负责人一律拒绝。
-    """
-    _me = auth.get_request_user() or {}
-    _role = str(_me.get("role") or "")
-    # 2026-11-10：巡检是**系统级**动作（备份全库 + 扫全部合同 + 重建驾驶舱），
-    # 输出里带所有企业、所有片区的合同号与未付金额，只能给超管。
-    # 原来还给经营部/企管/领导（SEE_ALL_ROLES 是本企业口径，巡检却是全库），实测企业B能拿到金泽 71 条。
-    if _role and _role != U.ROLE_SUPER:
-        return {"ok": False, "output": "", "alerts": [],
-                "error": "巡检是系统运维动作，只对超级管理员开放"}
-    script = ROOT / "core" / "patrol.py"
-    try:
-        env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
-        r = subprocess.run([sys.executable, str(script), "--scope", "all"], cwd=str(ROOT),
-                           capture_output=True, text=True, timeout=180,
-                           encoding="utf-8", errors="replace", env=env)
-        # 这里读快照是**唯一允许**的例外：上面 subprocess 刚跑完 patrol 并重写了
-        # alerts_pending.json，读回来就是本次结果；再调 alerts_live 等于把巡检跑第二遍。
-        # 前端拿到这份只用于「巡检结果面板」，页面上任何 KPI 数字仍走 alerts_live。
-        return {"ok": r.returncode == 0, "output": r.stdout[-4000:], "error": r.stderr[-2000:],
-                "alerts": _alerts()}
-    except Exception as e:
-        return {"ok": False, "error": str(e), "alerts": _alerts()}
 
 
 def api_contract_detail(cid: str) -> dict:
@@ -4214,37 +4173,6 @@ def _edit_code(v: str) -> str:
     return s
 
 
-def _zone_values(company_id: str = "", limit: int = 2000) -> list[str]:
-    """本企业合同里**实际出现过**的片区值（去重，按使用次数降序）。
-
-    2026-11-23 用户口径：片区不再是固定 8 项 ——
-      · 清空按导入生成：没有合同用到的片区就不存在；
-      · 各企业一套，互不相干；
-      · 设置页**只读展示**，不提供改名/合并；
-      · 手动改某条合同的片区 → 设置页自动就有（因为列表就是从这里算的）。
-
-    这就是单一事实源：片区集合 = 合同数据的投影，**不另建表、不另存一份**。
-    任何"同步"动作都不需要，改一次到处生效是结构保证。
-    """
-    cid = str(company_id or "").strip() or _current_company_id()
-    try:
-        import repo_db
-        if cid:
-            rows = repo_db.db.rows(
-                "SELECT zone, COUNT(*) AS n FROM contract "
-                "WHERE company_id=%s AND zone IS NOT NULL AND zone<>'' "
-                "GROUP BY zone ORDER BY n DESC, zone LIMIT %s", (cid, limit))
-        else:
-            # 超管 / 未登录上下文：跨企业汇总（仅用于下拉候选，不参与权限判断）
-            rows = repo_db.db.rows(
-                "SELECT zone, COUNT(*) AS n FROM contract "
-                "WHERE zone IS NOT NULL AND zone<>'' "
-                "GROUP BY zone ORDER BY n DESC, zone LIMIT %s", (limit,))
-        return [str(r["zone"]) for r in rows if str(r.get("zone") or "").strip()]
-    except Exception:
-        return []
-
-
 def _edit_display(field: str, raw: str) -> str:
     """台账原值 → 界面展示值：枚举列挂上预设里的中文注释（`ACTIVE` → `ACTIVE（在管）`）。"""
     v = str(raw or "").strip()
@@ -4419,71 +4347,6 @@ def _header_map_source(pool: str = "ledger") -> str:
 # 降级（hq|zone → clerk）时片区授权一并收回，只能看自己录入的数据。
 # ⚠️ 登录尚未接入（下一步）：`_current_user_id()` 目前返回空 → 通知按「未登录」口径返回全部。
 
-def _current_user_id() -> tuple[str, bool]:
-    """(当前用户 id, 是否已登录)。2026-10-23 接登录后从请求上下文取。"""
-    info = auth.get_request_user()
-    if not info:
-        return "", False
-    return str(info.get("user_id", "")), True
-
-
-def api_users() -> dict:
-    """GET /api/users —— 权限分配列表（**不含口令散列**）。"""
-    me = auth.get_request_user()
-    if not me or me.get("role") not in (U.ROLE_SUPER, U.ROLE_ADMIN_ENT):
-        return {"ok": False, "error": "只有超级管理员或企业管理员可以管理账号", "users": [],
-                "roles": [{"key": r, "label": U.ROLE_CN[r]} for r in U.ROLES],
-                "zones": _zone_values(), "status_cn": {}, "companies": []}
-    rows = U.load_users()
-    my_cid = str(me.get("company_id") or "")
-    is_super = me.get("role") == U.ROLE_SUPER
-    # 2026-11-10：企业管理员只看得到本企业账号；超管看全部
-    if not is_super:
-        rows = [u for u in rows if str(u.get("company_id") or "") == my_cid]
-    items = [U.public_view(u) for u in rows]
-    items.sort(key=lambda x: (x["role"] != U.ROLE_ADMIN_ENT,
-                              x["role"] != U.ROLE_HQ, x["name"]))
-    return {"ok": True, "users": items,
-            "roles": [{"key": r, "label": U.ROLE_CN[r]} for r in U.ROLES],
-            "zones": _zone_values(),
-            "company_id": my_cid,
-            "is_super": is_super,
-            "companies": _companies_for(me),
-            "status_cn": {U.ST_ACTIVE: "正常", U.ST_PENDING: "待分配", U.ST_DISABLED: "已停用"}}
-
-
-LAST_SUPER_ERR = ("系统里至少要保留一个**启用状态**的超级管理员。"
-                  "这次改动会让最后一个超管失效（停用/降级/删除），已拒绝。"
-                  "请先新建或启用另一个超管账号，再来改这个。")
-
-
-def _active_super_count(exclude_uid: str = "") -> int:
-    return sum(1 for u in U.load_users()
-               if u.get("role") == U.ROLE_SUPER
-               and u.get("status") != U.ST_DISABLED
-               and str(u.get("user_id", "")) != str(exclude_uid))
-
-
-def _guard_last_super(uid: str, new_role: str | None = None,
-                      new_status: str | None = None) -> dict | None:
-    """拦住「把最后一个超管弄没了」的操作（2026-10-23 用户要求）。
-
-    两种情况会让人再也进不去系统与设置：
-      ① 把这个超管降级/改成别的身份；② 停用或删除他。
-    判定：**除他之外**还有没有别的启用超管；没有就拒绝。
-    """
-    target = next((u for u in U.load_users()
-                   if str(u.get("user_id", "")) == str(uid)), None)
-    if target is None or target.get("role") != U.ROLE_SUPER:
-        return None                                  # 目标不是超管，不涉及
-    will_still_be_super = (new_role in (None, U.ROLE_SUPER)
-                           and (new_status or target.get("status")) != U.ST_DISABLED)
-    if will_still_be_super:
-        return None                                  # 改完还是启用的超管，放行
-    if _active_super_count(exclude_uid=uid) > 0:
-        return None                                  # 还有别的超管兜底
-    return {"ok": False, "error": LAST_SUPER_ERR}
-
 
 def _contract_company_id(cid: str, pool: str = "") -> str:
     """合同自己归属的企业 id（附件目录键用）。
@@ -4508,88 +4371,6 @@ def _contract_company_id(cid: str, pool: str = "") -> str:
     except Exception:
         pass
     return _current_company_id()
-
-
-def _company_counts() -> dict[str, dict]:
-    """每个企业下挂了多少数据（合同 / 账号 / 库）—— 决定能不能删（2026-11-10）。"""
-    import repo_db
-    out: dict[str, dict] = {}
-
-    def _bump(sql: str, key: str) -> None:
-        try:
-            for r in repo_db.db.rows(sql):
-                cid = str(r.get("company_id") or "")
-                if not cid:
-                    continue
-                out.setdefault(cid, {"contracts": 0, "users": 0, "pools": 0})[key] = int(r.get("n") or 0)
-        except Exception:
-            pass
-
-    _bump("SELECT company_id, COUNT(*) n FROM contract GROUP BY company_id", "contracts")
-    _bump("SELECT company_id, COUNT(*) n FROM app_user GROUP BY company_id", "users")
-    _bump("SELECT company_id, COUNT(DISTINCT pool_key) n FROM pool GROUP BY company_id", "pools")
-    return out
-
-
-def _companies_for(me: dict | None = None) -> list[dict]:
-    """企业列表：超管看全部，其他只看本企业（2026-11-10）。"""
-    me = me or auth.get_request_user() or {}
-    out: list[dict] = []
-    try:
-        import repo_db
-        counts = _company_counts()
-        for r in repo_db.db.rows("SELECT id, name, status FROM company ORDER BY id"):
-            cid = str(r.get("id") or "")
-            c = counts.get(cid) or {"contracts": 0, "users": 0, "pools": 0}
-            out.append({"id": cid, "name": str(r.get("name") or ""),
-                        "status": str(r.get("status") or "active"),
-                        "contracts": c["contracts"], "users": c["users"], "pools": c["pools"]})
-    except Exception:
-        out = []
-    if me.get("role") != U.ROLE_SUPER:
-        cid = str(me.get("company_id") or "")
-        out = [x for x in out if x["id"] == cid]
-    return out
-
-
-def api_companies() -> dict:
-    """GET /api/companies —— 企业列表（超管全部，其他只有本企业）。"""
-    me = auth.get_request_user() or {}
-    return {"ok": True, "companies": _companies_for(me),
-            "my_company_id": str(me.get("company_id") or ""),
-            "is_super": me.get("role") == U.ROLE_SUPER}
-
-
-def api_company_save(data: dict) -> dict:
-    """POST /api/company_save —— 建企业 / 改名 / 停用。**只有超管**（2026-11-10 用户口径）。
-
-    超管建企业后，再建一个「企业管理员」账号并分配到该企业；企业管理员自己
-    只能建本企业账号，不能建企业、不能跨企业。
-    """
-    me = auth.get_request_user() or {}
-    if me.get("role") != U.ROLE_SUPER:
-        return {"ok": False, "error": "只有超级管理员可以建企业"}
-    import repo_db
-    name = str(data.get("name", "") or "").strip()
-    cid = str(data.get("id", "") or "").strip()
-    status = str(data.get("status", "") or "active").strip() or "active"
-    if not name:
-        return {"ok": False, "error": "企业名称不能为空"}
-    if not cid:
-        import secrets as _sec
-        cid = "c" + _sec.token_hex(6)
-    try:
-        with repo_db.db.tx() as c:
-            with c.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO company (id, name, status) VALUES (%s, %s, %s) "
-                    "ON DUPLICATE KEY UPDATE name=VALUES(name), status=VALUES(status)",
-                    (cid, name, status))
-    except Exception as e:
-        return {"ok": False, "error": f"保存企业失败：{e}"}
-    _ensure_default_pools(cid)          # 新企业默认两池：池1 / 池2
-    return {"ok": True, "company": {"id": cid, "name": name, "status": status},
-            "companies": _companies_for(me)}
 
 
 def _company_delete_guard(cid: str) -> tuple[str, str]:
@@ -4674,36 +4455,6 @@ def _purge_orphans() -> None:
                             "WHERE p.pool_key IS NULL")
     except Exception:
         pass
-
-
-def _ensure_default_pools(cid: str) -> None:
-    """给企业补默认两池（幂等）。新建企业、启动自检都调这一个。"""
-    cid = str(cid or "").strip()
-    if not cid:
-        return
-    import repo_db
-    try:
-        with repo_db.db.tx() as conn:
-            with conn.cursor() as cur:
-                # 新企业的池**初始名**。这是写进库的数据（建完就能在「池设置」里改），
-                # 不是界面文案，所以这里允许出现具体名字。
-                for key, nm, sort in (("ledger", "池1", 1), ("main", "池2", 2)):   # noqa: POOLNAME
-                    cur.execute(
-                        "INSERT INTO pool (pool_key, company_id, name, sort_no, status, created_at) "
-                        "VALUES (%s, %s, %s, %s, 'active', %s) "
-                        "ON DUPLICATE KEY UPDATE pool_key=pool_key",
-                        (key, cid, nm, sort, CQ._now()))
-    except Exception:
-        pass
-
-
-def api_pools() -> dict:
-    """GET /api/pools —— 本企业的池（key + 显示名 + 顺序）。"""
-    me = auth.get_request_user() or {}
-    cid = str(me.get("company_id") or "") or _default_company_id()
-    return {"ok": True, "pools": _pools_for(cid), "company_id": cid,
-            "is_super": me.get("role") == U.ROLE_SUPER,
-            "can_manage": me.get("role") in (U.ROLE_SUPER, U.ROLE_ADMIN_ENT)}
 
 
 def api_pool_save(data: dict) -> dict:
@@ -4928,25 +4679,6 @@ def api_company_del_review(data: dict) -> dict:
             "reviewer_name": reviewer, "companies": _companies_for(me)}
 
 
-def api_company_requests(q: dict | None = None) -> dict:
-    """GET /api/company_requests —— 删企业申请列表（只有超管看得到，其他返回空）。"""
-    me = auth.get_request_user() or {}
-    if me.get("role") != U.ROLE_SUPER:
-        return {"ok": True, "requests": [], "pending": 0, "can_review": False}
-    rows = CQ.load()[-100:]
-    return {"ok": True, "requests": list(reversed(rows)),
-            "pending": sum(1 for r in rows if r.get("status") == CQ.ST_PENDING),
-            "can_review": True}
-
-
-def _require_hq() -> dict | None:
-    """账号管理：超管（任意企业）+ 企业管理员（仅本企业）—— 2026-11-10 用户口径。"""
-    me = auth.get_request_user()
-    if not me or me.get("role") not in (U.ROLE_SUPER, U.ROLE_ADMIN_ENT):
-        return {"ok": False, "error": "只有超级管理员或企业管理员可以管理账号"}
-    return None
-
-
 def api_users_save(data: dict) -> dict:
     """POST /api/users_save —— 创建账号 / 调整「身份 / 片区 / 责任人对应名」。"""
     deny = _require_hq()
@@ -5037,57 +4769,6 @@ def api_users_save(data: dict) -> dict:
     except Exception as e:                     # 通知失败不该挡住权限保存
         return {"ok": True, "user": saved, "notice_error": f"{type(e).__name__}: {e}"}
     return {"ok": True, "user": saved}
-
-
-def api_users_delete(data: dict) -> dict:
-    deny = _require_hq()
-    if deny:
-        return deny
-    uid = str(data.get("user_id", "") or "").strip()
-    if not uid:
-        return {"ok": False, "error": "缺少 user_id"}
-    # 2026-10-23：不许删掉最后一个启用的超管
-    guard = _guard_last_super(uid, new_status=U.ST_DISABLED)
-    if guard:
-        return guard
-    return {"ok": True, "deleted": U.delete(uid)}
-
-
-def _contract_choices(q: str) -> list[dict]:
-    """按关键字搜「我可见的」合同（项目），最多 20 条。
-
-    铁律：**只能搜到自己有权限的项目** —— 走 `_visible_cids()`（与台账同一套片区/企业判据），
-    不是自己片区的、别家企业的，一条都出不来。这是 2026-11-10 用户特别要求核实的点。
-    """
-    kw = str(q or "").strip().lower()
-    vis = _visible_cids()          # None=全可见（超管/管理侧）；否则是可见主键集合
-    out: list[dict] = []
-    for d in (L.LEDGER_DIR, L.MAIN_POOL_DIR):
-        try:
-            led = L.load_ledger(d)
-        except Exception:
-            continue
-        for c in led.contracts:
-            cid = str(getattr(c, "contract_id", "") or "")
-            if vis is not None and cid not in vis:
-                continue
-            name = str(getattr(c, "name", "") or "")
-            label = cid
-            hay = (cid + " " + name).lower()
-            if kw and kw not in hay:
-                continue
-            out.append({"contract_id": cid, "name": name, "label": label,
-                        "zone": str(getattr(c, "zone", "") or "")})
-            if len(out) >= 20:
-                return out
-    return out
-
-
-def api_contract_search(q: dict | None = None) -> dict:
-    """GET /api/contract_search?q= —— 发通知时的「我的项目」搜索。"""
-    kw = str((q or {}).get("q") or "").strip()
-    rows = _contract_choices(kw)
-    return {"ok": True, "items": rows, "count": len(rows)}
 
 
 def _project_recipients(company_id: str, zone: str, me_id: str,
@@ -5230,85 +4911,6 @@ def api_feedback(data: dict) -> dict:
             pass
     return {"ok": True, "notified": n,
             "message": f"已发送给 {n} 位有权限的同事，他们会在铃铛里看到"}
-
-
-def _attach_notice_targets(items: list) -> None:
-    """给「项目类」通知补跳转目标：进哪个池、哪一份合同（内部 id）。
-
-    2026-11-28 用户口径：**只有项目类通知才跳转**，而且要直接落到那份合同；
-    权限/系统类通知一律不跳（没有设置权限的账号点过去只会跳空）。
-    `link` 仍是唯一路由字段，这里只把 `contract:<编号>` 解析成 `pool`/`ref`，
-    解析不到就留空 —— 前端退回「台账 + 搜索词」，不硬造目标。
-    """
-    cids: list[str] = []
-    for it in items:
-        link = str(it.get("link") or "").strip()
-        if link.startswith("contract:"):
-            c = link[9:].strip()
-            if c and c not in cids:
-                cids.append(c)
-    if not cids:
-        return
-    try:
-        import db as _db
-        if not _db.enabled():
-            return
-        ph = ",".join(["%s"] * len(cids))
-        rs = _db.rows(
-            "SELECT id, pool_key, contract_id, contract_no, name FROM contract "
-            f"WHERE contract_id IN ({ph}) OR contract_no IN ({ph}) ORDER BY id",
-            list(cids) + list(cids)) or []
-    except Exception:
-        return
-    by_key: dict = {}
-    for r in rs:
-        _tg = {"pool": str(r.get("pool_key") or ""), "ref": int(r.get("id") or 0),
-               "cid": str(r.get("contract_id") or ""), "name": str(r.get("name") or "")}
-        for k in (str(r.get("contract_id") or ""), str(r.get("contract_no") or "")):
-            if k and k not in by_key:
-                by_key[k] = _tg
-    for it in items:
-        link = str(it.get("link") or "").strip()
-        if link.startswith("contract:"):
-            it["target"] = by_key.get(link[9:].strip())
-
-
-def api_notices(q: dict | None = None) -> dict:
-    """GET /api/notices —— 顶栏小喇叭的数据源（含未读数）。"""
-    q = q or {}
-    uid, authed = _current_user_id()
-    if authed:
-        items = N.list_for(uid)
-        unread = N.unread_count(uid)
-    else:
-        # 未接登录：按「全部通知」返回，便于先把界面调通
-        items = sorted(N.load(), key=lambda r: str(r.get("created_at", "")), reverse=True)[:50]
-        unread = sum(1 for r in N.load() if not r.get("read_at"))
-    # 只读副本：补 target 不能污染通知存储（mark_read 会整表回写）
-    items = [dict(x) for x in items]
-    _attach_notice_targets(items)
-    return {"ok": True, "items": items, "unread": unread,
-            "scoped": authed, "kind_cn": N.KIND_CN}
-
-
-def api_notices_read(data: dict) -> dict:
-    uid, authed = _current_user_id()
-    nid = str(data.get("notice_id", "") or "").strip()
-    if authed:
-        return {"ok": True, "marked": N.mark_read(uid, nid)}
-    # 未登录：直接把指定条目标已读（或全部），只为把界面跑通
-    rows = N.load()
-    ts = N._now()
-    marked = 0
-    for r in rows:
-        if nid and r.get("notice_id") != nid:
-            continue
-        if not r.get("read_at"):
-            r["read_at"] = ts
-            marked += 1
-    if marked:
-        N._save(rows)
-    return {"ok": True, "marked": marked}
 
 
 def api_import_fields(q: dict | None = None) -> dict:
@@ -6661,61 +6263,6 @@ def api_draft(data: dict) -> dict:
             "problems": [], "provider": provider, "latency_ms": 0, **extra}
 
 
-def api_drafts(cid: str | None = None) -> list[dict]:
-    """草稿库列表。**按修改时间倒序**（最新生成的排最上面）。
-
-    在后端排（前端只按返回顺序渲染）。用 mtime 而不是文件名——文件名里的日期是
-    「生成日期」、vN 是当天第几份，跨日混排时按名字排会乱（v10 会排到 v2 前面）。
-    mtime 相同时按 合同号 → 文件名 兜底，保证顺序稳定可复现。
-    """
-    # 2026-11-10 用户口径：片区经理/项目负责人**看不到文书工作台**（整页隐藏），
-    # 接口层也一并拒绝 —— 否则直连 /api/drafts 还能把草稿清单捞出来。
-    _me = auth.get_request_user() or {}
-    if _me.get("role") in (U.ROLE_ZONE, U.ROLE_CLERK):
-        return []      # 片区经理 / 项目负责人：整页不显示，接口也不给数据
-    base = ROOT / "文书草稿"
-    rows = []
-    # 2026-11-10 跨企业补漏：草稿是磁盘文件、没有企业字段 —— 原来企业B 能列出金泽全部草稿。
-    # 用「可见合同集合」做交集：草稿目录名就是合同号，看不见的合同，草稿也当不存在。
-    _vis_dr = _visible_cids()
-    if base.exists():
-        for f in base.rglob("*.md"):
-            if f.name.startswith(".") or cid and f.parent.name != cid:
-                continue
-            if _vis_dr is not None and f.parent.name not in _vis_dr:
-                continue
-            st = f.stat()
-            rows.append({"contract_id": f.parent.name, "name": f.name,
-                         "path": str(f.relative_to(ROOT)),
-                         "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%m-%d %H:%M"),
-                         "size": st.st_size,
-                         "_t": st.st_mtime})
-    rows.sort(key=lambda x: (-x["_t"], x["contract_id"], x["name"]))
-    for r in rows:
-        r.pop("_t", None)
-    return rows
-
-
-def api_read_draft(rel: str) -> dict:
-    # 2026-11-10：列表已经对片区/项目负责人关了，正文却没关 —— 拿到 path 就能读。
-    _me = auth.get_request_user() or {}
-    if _me.get("role") in (U.ROLE_ZONE, U.ROLE_CLERK):
-        return {"ok": False, "error": "当前身份未开通文书工作台"}
-    p = (ROOT / rel).resolve()
-    if ROOT.resolve() not in p.parents or "文书草稿" not in str(p):
-        return {"ok": False, "error": "非法路径"}
-    _vis_dr = _visible_cids()
-    if _vis_dr is not None and p.parent.name not in _vis_dr:
-        return {"ok": False, "error": "草稿不存在"}
-    if not p.exists():
-        return {"ok": False, "error": "文件不存在"}
-    # 2026-11-27：正文只给 token 版（锁字段的真实值不进正文），真实值单独返回给前端渲染。
-    # 旧草稿（明文编号 / 明文附注）在这里一次性转 token，不写盘，保存时才落盘。
-    fields, body = _draft_normalize(p.read_text(encoding="utf-8"))
-    return {"ok": True, "content": body, "fields": fields,
-            "notes": [fields["逾期附注"]] if fields.get("逾期附注") else []}
-
-
 def _draft_dir_for(cid: str):
     """合同编号 → 文书草稿子目录；编号先消毒、再确认落在 `文书草稿/` 内。
 
@@ -6737,96 +6284,13 @@ def _draft_dir_for(cid: str):
     return d
 
 
-def _draft_path_or_none(rel: str):
-    """把前端回传的相对路径解析成「文书草稿」目录内的安全路径；越界一律拒绝。"""
-    if not rel or not rel.strip():
-        return None
-    drafts_root = (ROOT / "文书草稿").resolve()
-    p = (ROOT / rel.strip()).resolve()
-    if p == drafts_root or drafts_root not in p.parents:
-        return None
-    if p.suffix.lower() != ".md":
-        return None
-    return p
-
-
-# 文书里的**锁字段**：合同编号、逾期附注。
-# 两个都是系统按台账算出来/填进来的，不是给人改的字；界面上标灰，正文里只留占位符。
-#
-# 2026-11-27 三次重做（用户原话：「凡是备注和标灰的都是不能编辑复制的…搞个不可编辑复制
-# 字段然后把这些放进去不就好了」）。前两版的病根都是一样的：**按文本锚点去挑、保存时再
-# 拒绝**，等于「可改不可存」。模板 A 里压根没有 `【逾期附注】` 那一行，锚点集合为空 →
-# 整份草稿零保护，用户把 `（合同编号：CY-2023-LG-BL-002）` 删掉也能存（11-27 11:36 实例）。
-#
-# 这一版改成**字段化 + 结构化**：
-#   · 正文里只留 `【合同编号】` / `【逾期附注】` 两个 token（`_fill` 跳过不填）；
-#   · 真实值存文件头 `<!-- HTCS_FIELDS: {"合同编号":"…","逾期附注":"…"} -->`；
-#   · 前端把 token 渲染成 `span.dl-lock`（灰、选不中、contenteditable=false），
-#     编辑态是独立 DOM 节点，删不掉也选不中；保存时按 token 序列校验，值只从盘上取。
-#   · 旧格式（`HTCS_NOTE` 或更早的明文附注/编号）读取时一次性转 token，不写盘。
-#
-# 七个附注形态与 `_fill_map` 的四档完全对应，改动那边记得同步这边。
-_NOTE_PH = "【逾期附注】"
-_CID_PH = "【合同编号】"
 _LOCK_PHS = (_CID_PH, _NOTE_PH)
-_NOTE_HEADER_RE = re.compile(r"^<!-- HTCS_NOTE: (.*) -->\r?\n")
-_FIELDS_HEADER_RE = re.compile(r"^<!-- HTCS_FIELDS: (.*) -->\r?\n")
-_DRAFT_NOTE_RE = re.compile(
-    r"（(?:保修金延期两年，)?(?:逾期\s*[\d,]+\s*天|逾期天数不详)）"
-    r"|（(?:未竣工验收|已结清|未逾期)）")
-_CID_INLINE_RE = re.compile(r"（合同编号：([^）\n]*)）")
 _LOCK_TOKEN_RE = re.compile(r"【(?:合同编号|逾期附注)】")
 
 
 def _draft_tokens(text: str) -> list[str]:
     """正文里的锁字段 token 序列（保存时校验：数量与顺序都必须原样）。"""
     return _LOCK_TOKEN_RE.findall(str(text or ""))
-
-
-def _draft_tokenize_cid(fields: dict, body: str) -> tuple[dict, str]:
-    """把旧稿正文里的明文 `（合同编号：XXX）` 换成 token，值补进 fields。
-
-    匹配不到（比如编号已被删坏成半截）就原样留着 —— 不猜、不补，坏稿得人工修。
-    """
-    if _CID_PH in body:
-        return fields, body
-    m = _CID_INLINE_RE.search(body)
-    if not m or not m.group(1).strip():
-        return fields, body
-    fields.setdefault("合同编号", m.group(1))
-    return fields, body[:m.start()] + f"（合同编号：{_CID_PH}）" + body[m.end():]
-
-
-def _draft_normalize(text: str) -> tuple[dict, str]:
-    """草稿全文 → (锁字段字典, token 化正文)。
-
-    读时兼容三种历史格式，一律转成 token 正文（不写盘，保存时才落盘）：
-      ① 新格式 `HTCS_FIELDS`（JSON，合同编号 + 逾期附注）；
-      ② 1.2.158/159 的 `HTCS_NOTE`（只有附注）；
-      ③ 1.2.157 及之前：正文里直接是真实括号附注 / 明文编号。
-    """
-    text = str(text or "")
-    m = _FIELDS_HEADER_RE.match(text)
-    if m:
-        try:
-            raw = json.loads(m.group(1) or "{}")
-        except Exception:
-            raw = {}
-        fields = {k: str(v) for k, v in (raw or {}).items() if str(v).strip()}
-        return fields, text[m.end():]
-    m = _NOTE_HEADER_RE.match(text)
-    if m:
-        fields = {"逾期附注": m.group(1)} if m.group(1) else {}
-        return _draft_tokenize_cid(fields, text[m.end():])
-    notes: list[str] = []
-
-    def _sub(mm):
-        notes.append(mm.group(0)[1:-1])       # 去掉全角括号，只留附注正文
-        return "（" + _NOTE_PH + "）"
-
-    body = _DRAFT_NOTE_RE.sub(_sub, text)
-    fields = {"逾期附注": notes[0]} if notes else {}
-    return _draft_tokenize_cid(fields, body)
 
 
 def _draft_join(fields: dict, body: str) -> str:
@@ -6899,26 +6363,6 @@ def api_draft_save(data: dict) -> dict:
     out_path.write_text(_draft_join(_fields, str(content)), encoding="utf-8")
     return {"ok": True, "path": str(out_path.relative_to(ROOT)), "created": True,
             "fields": _fields}
-
-
-def api_draft_delete(data: dict) -> dict:
-    """删除草稿库里的单个草稿文件（草稿库「操作」栏的「删除」）。
-
-    安全边界与 api_draft_save 完全一致：复用 _draft_path_or_none()，
-    路径必须落在 ROOT/文书草稿/ 下、且必须是 .md，越界一律「非法草稿路径」。
-    只删这一个文件，不动目录、不碰别的草稿（目录空了也留着，方便下次直接落盘）。
-    """
-    rel = str(data.get("path") or "").strip()
-    p = _draft_path_or_none(rel)
-    if p is None:
-        return {"ok": False, "error": "非法草稿路径"}
-    if not p.exists():
-        return {"ok": False, "error": "文件不存在（可能已被删除，刷新一下草稿库）"}
-    if not p.is_file():
-        return {"ok": False, "error": "该路径不是文件，已拒绝"}
-    name, cid = p.name, p.parent.name
-    p.unlink()
-    return {"ok": True, "name": name, "contract_id": cid, "path": rel}
 
 
 def api_chat(data: dict) -> dict:
@@ -7069,130 +6513,6 @@ def api_chat(data: dict) -> dict:
     if fallback_from:
         r["fallback_note"] = fallback_from
     return r
-
-
-_kb_name_cache: dict = {"at": 0.0, "map": {}}
-
-
-def _company_name_map() -> dict:
-    """企业 id → 企业名（60 秒缓存）。企业表是名字的唯一事实。"""
-    now = time.time()
-    if _kb_name_cache["map"] and now - _kb_name_cache["at"] < 60:
-        return _kb_name_cache["map"]
-    out: dict = {}
-    try:
-        import repo_db
-        for r in repo_db.db.rows("SELECT id, name FROM company"):
-            _id = str(r.get("id") or "").strip()
-            if _id:
-                out[_id] = str(r.get("name") or "").strip()
-    except Exception:
-        out = {}
-    _kb_name_cache["map"] = out
-    _kb_name_cache["at"] = now
-    return out
-
-
-def _kb_scope_companies():
-    """知识库企业隔离口径（2026-11-23）。
-
-    与台账同一套口径：企业闸看 `session.company_id`，超管/后台作业不过滤。
-
-    两种「谁能看什么」：
-      · 返回 None → 全部语料（超管）；
-      · 返回 元组 → 公共语料（`templates` 根下、`文档/SOP`、config.yaml、操作手册）
-        + 元组里这些企业的语料。具体清单只认 `vector_kb.corpus_sources()`，别在这里重列。
-
-    名字怎么对上：语料目录名 vs 企业表 `name`，**宽松匹配**（互相包含即算同一家），
-    因为目录叫「晨越」、企业注册名可能叫「深圳晨越建管有限公司」。
-    **对不上就谁都搜不到**（fail closed）—— 宁可某块资料暂时搜不到，也不给别的企业看。
-    设置了却对不上时，`/api/kb_status` 里的 `corpus_companies` 与 `my_tags` 能直接看出来。
-    """
-    s = repo.current_session()
-    if s.sees_all():
-        return None
-    cid = str(getattr(s, "company_id", "") or "").strip()
-    if not cid:
-        return ()                      # 无企业归属的账号：只看公共语料
-    name = _company_name_map().get(cid, "")
-    if not name:
-        return ()                      # 企业被删/名字读不到：只看公共语料
-    import vector_kb as VK
-    tags = {t for t in VK.companies_in_corpus() if t in name or name in t}
-    return tuple(sorted(tags))
-
-
-def api_kb_search(q: str, top: int = 4) -> dict:
-    """向量通道检索接口：本地 TF-IDF + ima 云端双通道（按企业隔离，见 _kb_scope_companies）。"""
-    from vector_kb import search as kb_search
-    return kb_search(q, top_k=max(1, min(int(top or 4), 10)),
-                     companies=_kb_scope_companies())
-
-
-def api_kb_status() -> dict:
-    """向量通道状态：本地索引统计 + ima 凭证配置情况 + 企业隔离是否符合预期。"""
-    import vector_kb as VK
-    idx = VK.VectorIndex().load_or_build()
-    cid, key = VK._ima_credentials()
-    tags = VK.companies_in_corpus()
-    mine = _kb_scope_companies()
-    # 语料目录名对不上任何企业名 → 这块资料谁（除超管）都搜不到。
-    # 这是 fail closed 的代价，必须能一眼看见，否则就是「资料莫名搜不到」的悬案。
-    names = list(_company_name_map().values())
-    orphan = [t for t in tags if not any(t in n or n in t for n in names)]
-    # 2026-11-28：知识库页要能看出「索引里到底装了什么」—— 按 doc_id 聚合块数，
-    # 再给索引文件的落盘大小。原来只有总数，看不出哪份文档占了多数、哪份没被读到。
-    _detail: dict = {}
-    for _ch in getattr(idx, "chunks", []):
-        _k = str(getattr(_ch, "doc_id", "") or "(未命名)")
-        _it = _detail.setdefault(_k, {"doc_id": _k,
-                                      "title": str(getattr(_ch, "title", "") or _k),
-                                      "chunks": 0})
-        _it["chunks"] += 1
-    _corpus_detail = sorted(_detail.values(), key=lambda x: -x["chunks"])
-    try:
-        _st = VK.INDEX_FILE.stat()
-        _bytes, _mtime = _st.st_size, time.strftime("%Y-%m-%d %H:%M", time.localtime(_st.st_mtime))
-    except Exception:
-        _bytes, _mtime = 0, ""
-    # 上次手动重建的留痕（点「重建本地索引」时写，见 api_kb_rebuild）
-    try:
-        _reb = json.loads((VK.INDEX_FILE.parent / "kb_rebuild.json").read_text(encoding="utf-8"))
-    except Exception:
-        _reb = {}
-    return {"local": idx.stats(), "ima_configured": bool(cid and key),
-            "corpus": VK.corpus_sources(),
-            "corpus_detail": _corpus_detail,
-            "index_bytes": _bytes,
-            "index_mtime": _mtime,
-            "last_rebuild": _reb,
-            "corpus_companies": tags,      # 语料里实际出现的目录标签（磁盘事实）
-            "my_tags": None if mine is None else list(mine),   # None=全部（超管）
-            "orphan_companies": orphan}    # 对不上企业名的标签（谁都不给看）
-
-
-def api_kb_rebuild() -> dict:
-    """强制重建本地向量索引（语料变更后调用）。
-
-    2026-11-28：重建成功写一份 `runtime/kb_rebuild.json`（时间/块数/词数/操作人），
-    原来只弹个 toast，刷新就没了 —— 排查「索引是不是旧的」时无从比对。
-    """
-    import vector_kb as VK
-    idx = VK.VectorIndex().build()
-    st = idx.stats()
-    rec = {}
-    try:
-        me = auth.get_request_user() or {}
-        rec = {"at": time.strftime("%Y-%m-%d %H:%M:%S"),
-               "chunks": int(st.get("chunks") or 0),
-               "vocab": int(st.get("vocab") or 0),
-               "user": str(me.get("name") or "")}
-        # INDEX_FILE 是 vector_kb 的模块常量，不是 VectorIndex 的属性
-        (VK.INDEX_FILE.parent / "kb_rebuild.json").write_text(
-            json.dumps(rec, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass
-    return {"ok": True, **st, "last_rebuild": rec}
 
 
 # ================================================================ 驾驶舱数据筛选
@@ -7994,55 +7314,6 @@ def api_audit_events(q: dict | None = None) -> dict:
     return {"ok": True, "company_id": cid, "events": events, "companies": comps,
             "can_switch": role == U.ROLE_SUPER, "limit": limit, "total": total,
             "mine": mine, "query": qs, "facets": fv}
-
-
-def api_leak_audit() -> dict:
-    """GET /api/leak_audit —— 统一出口检测的拦截记录（只有超管能看）。
-
-    这是「只查一个口」的观测面：所有响应都过 `_leak_check`，
-    命中就写这里 + `备份/leak_guard.log`。正常情况下 hits 应该永远是空的。
-    """
-    me = auth.get_request_user() or {}
-    if me.get("role") != U.ROLE_SUPER:
-        return {"ok": False, "error": "只有超级管理员可以查看"}
-    import leak_guard as LG
-    return {"ok": True, **LG.recent()}
-
-
-def api_audit() -> dict:
-    """模型调用审计统计（运维用）。
-
-    「历史累计」= **全文件**逐行累加（早期只取最后 200 行，长日志下合计会被截断，口径偏小）；
-    另按每条记录的 ts 日期前缀单独累加「今日」，供设置页显示当天调用次数与 token 用量。
-    ⚠️ 2026-10-16：脱敏 / 分级 / S3 拦截相关的统计项已整体删除；老记录里那些字段不再参与统计。
-    """
-    p = ROOT / "备份" / "router_audit.jsonl"
-    stats = {"calls": 0, "failed": 0, "tokens_in": 0, "tokens_out": 0,
-             "today": {"calls": 0, "failed": 0, "tokens_in": 0, "tokens_out": 0}}
-    today_iso = date.today().isoformat()
-    rows = []
-    if p.exists():
-        for line in p.read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-            except Exception:
-                continue
-            stats["calls"] += 1
-            stats["tokens_in"] += r.get("tokens_in", 0)
-            stats["tokens_out"] += r.get("tokens_out", 0)
-            # 2026-11-25：老记录没有 ok 字段 → 一律当成功（当时根本不写失败记录）
-            bad = r.get("ok") is False
-            if bad:
-                stats["failed"] += 1
-            # ts 形如 "2026-10-13T14:40:44"（本机本地时间、无时区）→ 按日期前缀归入「今日」
-            if str(r.get("ts", "")).startswith(today_iso):
-                stats["today"]["calls"] += 1
-                stats["today"]["tokens_in"] += r.get("tokens_in", 0)
-                stats["today"]["tokens_out"] += r.get("tokens_out", 0)
-                if bad:
-                    stats["today"]["failed"] += 1
-            rows.append(r)
-    return {"stats": stats, "rows": rows[-20:]}
 
 
 # ================================================================ 一键导入本地数据（v1.1.1 多格式）
@@ -9101,16 +8372,6 @@ BAD_CHARS = "\\/:*?\"<>|"
 # 它们存在的唯一目的是「把库名拼成磁盘目录」，数据搬进 MySQL 后这条路径只做一件事：
 # 绕一圈回到池目录。现在调用点一律直接用 `_pool_dir(pool)`，少一次查库、少一个坑
 # （旧的 `_dir_of_contract` 在 db 模式下要查一次 `JOIN lib` 才敢返回目录）。
-
-
-def api_libraries(q: dict | None = None) -> dict:
-    """GET /api/libraries —— **已下线，恒返回空列表**。
-
-    2026-11-19 前端库下拉就撤了，2026-11-27 后端库概念整体删除。
-    保留这个路由只为让极老的缓存页面不 404（返回空列表即可让它正常降级）。"""
-    return {"ok": True, "pool": str((q or {}).get("pool") or "ledger"),
-            "libs": [], "total": 0,
-            "note": "库概念已下线，一个池就是一个数据容器"}
 
 
 def _pool_rows(pool: str, table: str = "contracts") -> list[dict]:
@@ -10391,31 +9652,6 @@ def _ledger_columns(d) -> list[dict]:
         seen.add(key)
         out.append({"label": lbl, "key": key, "std": std})
     return out
-
-
-def api_contract_nos() -> dict:
-    """GET /api/contract_nos —— 内部键 → 源表原编号的映射（界面显示用）。
-
-    2026-11-12：导入时重复编号会在内部键加 -2 后缀，但用户口径「表什么样导入就什么样」，
-    界面必须显示原编号。前端加载合同后拉一次这个映射即可。
-    """
-    try:
-        import repo_db
-        rows = repo_db.db.rows("SELECT contract_id, contract_no FROM contract")
-        # 2026-11-20：原来**不做权限过滤** —— 片区/项目负责人请求时，整份映射里含别片区、
-        # 别企业的合同编号，被 leak_guard 在出口拦成 500，台账「档案编号」列拿不到映射。
-        # 这里本来就是「按编号比对」的场景，用 _visible_cids()（与出口判据同源，不会互相打架）。
-        _vis = _visible_cids()
-        if _vis is not None:
-            rows = [r for r in rows if str(r.get("contract_id") or "") in _vis]
-        return {"ok": True,
-                # 2026-11-27：没有源表原编号（手动登记）时，map 值原来直接回内部键
-                # 内部键 `CY-0001` → 界面一律显示成 CY-0001，用户报「应该是 001 而不是 cy001」。
-                # 这里改成回**显示编号**；有源表原编号的一律原样（源表什么样就什么样）。
-                "map": {str(r["contract_id"]): (r.get("contract_no") or disp_contract_no(r["contract_id"]))
-                        for r in rows}}
-    except Exception as e:
-        return {"ok": False, "error": str(e), "map": {}}
 
 
 def _picker_row(b: dict) -> dict:
