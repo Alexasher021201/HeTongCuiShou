@@ -90,6 +90,9 @@ GET_CASES = [
     ("/api/import_fields?table=contracts", "导入可用字段"),
     ("/api/import_fields?table=receivables", "导入可用字段·节点"),
     ("/api/node_payments?contract=CY-JL-2020-002&pool=ledger", "某合同的收款明细"),
+    ("/api/node_attachment?contract=CY-JL-2020-002&node=CY-JL-2020-002%235-02"
+     "&name=%E5%8D%8E%E7%A1%95a%E8%B1%86%E5%94%AE%E5%90%8E%E6%9C%8D%E5%8A%A1%E6%9D%A1%E4%BE%8B.pdf&pool=ledger",
+     "收款凭证 PDF（验字节数与文件头）"),
 ]
 
 # 只读 POST，安全
