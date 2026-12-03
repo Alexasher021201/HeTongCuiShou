@@ -40,7 +40,16 @@ import users as U
 from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
                      rule_from_config, statute_days_remaining)
 
-from api_base import (ROOT, POOL_DIR, NODE_ATTACH_COL, _POOL_KEY_RE, _UNIT_SCALES, _vis_cache, _alias_hit, _attach_safe_name, _contract_ref_of, _contract_row_for_write, _current_company_id, _db_pool_rows, _default_company_id, _ensure_contract_visible, _ensure_pool_files, _ext_col_keys, _guard_contract_write, _key_aliases, _ledger_denied, _norm_pool, _num_norm, _pool_dir, _pool_of_dir, _pools_for, _ref_int, _strip_num_symbols, _vis_pair, _visible_cids, _visible_refs, _date_norm, _dec_or_zero, _is_retention, _load_all, _read_csv_dicts, _ensure_ledger_files)
+from api_base import (NODE_ATTACH_COL, POOL_DIR, ROOT, _POOL_KEY_RE, _POOL_LABEL_CACHE,
+                      _UNIT_SCALES, _alias_hit, _attach_safe_name, _contract_ref_of,
+                      _contract_row_for_write, _current_company_id, _date_norm, _db_pool_rows,
+                      _dec_or_zero, _default_company_id, _ensure_contract_visible,
+                      _ensure_ledger_files, _ensure_pool_files, _ext_col_keys,
+                      _guard_contract_write, _is_retention, _key_aliases, _ledger_denied,
+                      _load_all, _norm_pool, _num_norm, _pool_dir, _pool_label,
+                      _pool_label_clear, _pool_of_dir, _pools_for, _read_csv_dicts, _ref_int,
+                      _strip_num_symbols, _vis_cache, _vis_pair, _visible_cids, _visible_refs)
+
 
 def _contract_choices(q: str) -> list[dict]:
     """按关键字搜「我可见的」合同（项目），最多 20 条。
@@ -1471,3 +1480,165 @@ def _api_contracts(q: dict | None = None) -> dict:
             "extra_cols": _ext_cols_live("contracts", L.LEDGER_DIR),
             # 2026-10-23：表格展示列 = 本池源表表头（用户口径「一切以我导入的为主」）
             "columns": _ledger_columns_all(L.LEDGER_DIR)}
+
+
+# ---------------------------------------------------------------- 晨越池合同 + 进度（2026-12-03 第十批）
+# 这几个属于合同域（不是池配置）：往晨越池加一份合同、设置合同的完成进度。
+def _set_contract_progress(data: dict, ledger_dir: Path) -> dict:
+    """按合同编号只改 `progress` 一列（「修改项目状态」模块，2026-10-16 用户要求）。
+
+    ⚠️ 只动 progress，其余列一律原样保留 —— 与「新增合同登记」是两个独立入口。
+    ⚠️ 整段持锁 + 原子落盘：巡检子进程 / 导入可能同时写 contracts.csv。
+    留空即把该合同进度清空（用户口径：不猜、留空）。
+    """
+    cid = str(data.get("contract_id", "") or "").strip()
+    if not cid:
+        return {"ok": False, "error": "合同编号为空"}
+    # 🚨 2026-11-10：这里原来**没有写权限校验** —— 片区账号能直接改别的片区合同的进度
+    # （实测：只授龙岗的账号成功改了光明那份）。池放开之后这行是必须的。
+    deny = _guard_contract_write(cid, Path(ledger_dir), "修改")
+    if deny:
+        return deny
+    progress = str(data.get("progress", "") or "").strip()
+    path = Path(ledger_dir) / "contracts.csv"
+    # 2026-11-10：删掉「文件不存在就报错」的判断 —— 库模式下台账目录没有 CSV，
+    # 这个判断让「改项目进度」在转库之后 100% 不可用（实测报"台账合同表不存在"）。
+    # repo.read_table 自己会按表名读库，文件在不在都不影响。
+    with L.ledger_write_lock(Path(ledger_dir)):
+        rows = repo.read_table(path)
+        hit = _alias_hit(cid, (r.get("contract_id", "") for r in rows))
+        if hit is None:
+            return {"ok": False, "error": f"合同不存在: {cid}"}
+        for r in rows:
+            if str(r.get("contract_id", "")) == hit:
+                r["progress"] = progress       # 只改这一列
+                break
+        repo.write_csv(path, L.merge_ledger_header(L.CONTRACT_COLS, path), rows)
+    return {"ok": True, "contract_id": hit, "progress": progress}
+
+
+def api_set_progress(data: dict) -> dict:
+    """主档「修改项目状态」入口。"""
+    _deny = _ledger_denied()
+    if _deny:
+        return _deny
+    # 2026-11-10：原来硬编码 `L.LEDGER_DIR`（池根）。数据进库后池根永远读不到行
+    # （CSV 时代池根就是空表），所以「改进度」在库模式下一直报「合同不存在」。
+    # 按合同实际所在的库定位，与改字段/加节点同一套。
+    _cid = str(data.get("contract_id", "") or "").strip()
+    _d = _pool_dir(_norm_pool(data.get("pool")))
+    return _set_contract_progress(data, _d)
+
+
+def api_set_pool_progress(data: dict) -> dict:
+    """重名池「修改项目状态」入口（独立存档，不进主档统计）。"""
+    _deny = _ensure_contract_visible(str(data.get("contract_id") or ""))
+    if _deny:
+        return _deny
+    _ensure_pool_files()
+    cid = str(data.get("contract_id", "") or "").strip()
+    if not cid:
+        return {"ok": False, "error": "合同编号为空"}
+    progress = str(data.get("progress", "") or "").strip()
+    path = POOL_DIR / "contracts.csv"
+    with L.ledger_write_lock(POOL_DIR):
+        rows = repo.read_table(path)
+        hit = _alias_hit(cid, (r.get("contract_id", "") for r in rows))
+        if hit is None:
+            return {"ok": False, "error": f"合同不存在（重名池）: {cid}"}
+        for r in rows:
+            if str(r.get("contract_id", "")) == hit:
+                r["progress"] = progress
+                break
+        repo.write_csv(path, L.merge_ledger_header(L.CONTRACT_COLS, path), rows)
+    return {"ok": True, "contract_id": hit, "progress": progress}
+
+
+def api_add_pool_contract(data: dict) -> dict:
+    """重名池新增合同：与主档同字段；编号留空 → 自动分配纯数字（001、002…，与第一个池同一套）。"""
+    # 2026-10-20：与主档同口径，只强制「项目名称」，日期/金额填了才校验、留空放行。
+    required = ["name"]
+    missing = [k for k in required if not str(data.get(k, "")).strip()]
+    if missing:
+        return {"ok": False, "error": f"必填字段缺失: {missing}"}
+    if str(data.get("sign_date", "")).strip():
+        try:
+            date.fromisoformat(str(data["sign_date"]))
+        except Exception as e:
+            return {"ok": False, "error": f"日期格式错误: {e}"}
+    if str(data.get("amount", "")).strip():
+        try:
+            Decimal(str(data["amount"]))
+        except Exception as e:
+            return {"ok": False, "error": f"金额格式错误: {e}"}
+    # 2026-11-23：片区改为动态字典（`_zone_values`），**任何非空值都合法** ——
+    # 不再是固定 8 项，所以这里只做归一（占位写法→无片区）和长度保护，不做白名单拒绝。
+    _z = L.normalize_zone(str(data.get("zone", "") or ""))
+    if len(_z) > 32:
+        return {"ok": False, "error": f"所属片区名太长（{len(_z)} 字），最多 32 字"}
+    data = dict(data); data["zone"] = _z
+    # 2026-10-23：非经营部/超管 录入的合同**自动归到自己名下**（owner=自己），
+    # 否则新建完他自己看不到这条（owner 为空只有经营部可见）。
+    _s = repo.current_session()
+    # 片区没填 → 用当前账号归属的片区（项目负责人/片区经理都可能是这种情形），
+    # 否则片区经理看不到"片区内项目负责人写入的数据"（片区为空只对经营部可见）
+    if not str(data.get("zone", "") or "").strip() and _s.zones:
+        data["zone"] = _s.zones[0]
+    # 2026-10-23 用户权限口径（脑图）：「经营部 补充：新增晨越池数据【必须手动选片区】」。
+    # 经营部/超管没有绑定片区（_s.zones 为空），走到这里 zone 仍为空就必须拒绝 ——
+    # 片区经理取数靠「数据片区 = 我的绑定片区」，没标片区的记录他们永远看不到，
+    # 等于这条数据静默只对经营部可见；与其事后发现漏了，不如提交时就拦住。
+    if not str(data.get("zone", "") or "").strip():
+        return {"ok": False,
+                "error": f"请先选择「所属片区」—— {_pool_label('main')}数据按片区分派给片区经理，未标片区的记录他们看不到"}
+    cfg_cols = L.CONTRACT_COLS
+    _d_main = _pool_dir("main")
+    path = _d_main / "contracts.csv"
+    ext_keys = _ext_col_keys("contracts", _d_main)
+    _ensure_pool_files()
+    # 整段持锁 + 原子落盘（与主档 api_add_contract 同因：并发登记会丢行/写坏表）
+    with L.ledger_write_lock(POOL_DIR):
+        rows = repo.read_table(path)
+        typed = str(data.get("contract_id", "") or "").strip()
+        # 2026-11-28：编号与第一个池**完全同一套**（纯数字 001/002，无前缀），
+        # 原来这里发 `num{n}`、docstring 还写着 `re{n}`，两套前缀一起废掉。
+        _pool_ids = _pool_cid_rows("main")
+        cid = typed or _next_cid([r.get(k) for r in _pool_ids
+                                  for k in ("contract_id", "contract_no")])
+        if not typed:
+            cid = _alloc_cid(cid, {str(r.get("contract_id", "")) for r in _pool_ids})
+        dup = _alias_hit(cid, (r.get("contract_id", "") for r in rows))
+        if dup is not None:
+            if typed:
+                same = "" if dup == cid else f"（池内键 {dup}）"
+                return {"ok": False, "error": f"重名池编号已存在: {cid}{same}"}
+            return {"ok": False, "error": f"重名池编号冲突: {cid}"}
+        row = {k: str(data.get(k, "") or "") for k in cfg_cols}
+        row["contract_id"] = cid
+        row["amount"] = f"{Decimal(str(data['amount'])):.2f}" if str(data.get("amount", "")).strip() else ""
+        for k in ext_keys:                     # 动态列：未填即空
+            row[k] = str(data.get(k, "") or "")
+        for nc in _AMOUNT_NEW_COLS:
+            if str(row.get(nc, "")).strip():
+                try:
+                    row[nc] = f"{Decimal(_num_norm(row[nc]) or '0'):.2f}"
+                except Exception:
+                    row[nc] = ""
+        for nc in _INT_NEW_COLS:
+            if str(row.get(nc, "")).strip():
+                try:
+                    row[nc] = str(int(Decimal(_num_norm(row[nc]) or "0")))
+                except Exception:
+                    row[nc] = ""
+        for df in _DATE_FIELDS:
+            if df != "sign_date" and str(row.get(df, "")).strip():
+                row[df] = _date_norm(row[df])
+        row["source"] = "manual"      # 池内合同也是界面手动登记 → 序号后带「手」标（与主档一致）
+        row["company_id"] = _current_company_id()   # 2026-11-10 企业归属
+        row.setdefault("dispute_clause", "LITIGATION")
+        row.setdefault("status", "ACTIVE")
+        if not row.get("cp_type"):
+            row["cp_type"] = "ORGAN"
+        rows.append(row)
+        repo.write_csv(path, L.merge_ledger_header(cfg_cols, path, ext_keys), rows)
+    return {"ok": True, "contract_id": cid, "auto_key": not typed}

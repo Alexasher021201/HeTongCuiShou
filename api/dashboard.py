@@ -47,15 +47,15 @@ from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
 from api.contracts import _overdue_status, _row_sort_key, contract_brief
 from api.nodes import _load_pool          # 读单池完整台账（两池口径见 _ledger_for_scope）
 
-from api_base import (NODE_ATTACH_COL, POOL_DIR, ROOT, _POOL_KEY_RE, _UNIT_SCALES, _alias_hit,
-                      _attach_safe_name, _contract_ref_of, _contract_row_for_write,
-                      _current_company_id, _date_norm, _db_pool_rows, _dec_or_zero,
-                      _default_company_id, _ensure_contract_visible, _ensure_ledger_files,
-                      _ensure_pool_files, _ext_col_keys, _guard_contract_write, _is_retention,
-                      _key_aliases, _ledger_denied, _load_all, _load_pool, _norm_pool,
-                      _num_norm, _pool_dir, _pool_of_dir, _pools_for, _read_csv_dicts,
-                      _ref_int, _strip_num_symbols, _vis_cache, _vis_pair, _visible_cids,
-                      _visible_refs)
+from api_base import (NODE_ATTACH_COL, POOL_DIR, ROOT, _POOL_KEY_RE, _POOL_LABEL_CACHE,
+                      _UNIT_SCALES, _alias_hit, _attach_safe_name, _contract_ref_of,
+                      _contract_row_for_write, _current_company_id, _date_norm, _db_pool_rows,
+                      _dec_or_zero, _default_company_id, _ensure_contract_visible,
+                      _ensure_ledger_files, _ensure_pool_files, _ext_col_keys,
+                      _guard_contract_write, _is_retention, _key_aliases, _ledger_denied,
+                      _load_all, _load_pool, _norm_pool, _num_norm, _pool_dir, _pool_label,
+                      _pool_label_clear, _pool_of_dir, _pools_for, _read_csv_dicts, _ref_int,
+                      _strip_num_symbols, _vis_cache, _vis_pair, _visible_cids, _visible_refs)
 
 # 用户拍板：两个池（润达池 / 晨越池）字段结构完全一致；首页 KPI / 驾驶舱 / 巡检统计
 # 默认「合算」= 两池合并，可切「台账」/「主表」单独看。scope 三态：all / ledger / main。
@@ -520,7 +520,6 @@ def api_collection_rebuild(q: dict | None = None) -> dict:
 # 2026-11-16：档案键规则收敛到 `ledger.safe_name()`（以前 server.py、
 # generate_dashboard.py 各写一份，靠注释互相约定"必须一致"）。
 # 前端 `web/app.js` 的 safeKey() 跨语言无法共用，那一份保留并在注释里指回 ledger。
-_safe_name = L.safe_name
 
 
 # 2026-10-16 用户要求：看板顶部 4 个 KPI 改成 2+2，右边空出同样大小的位置放「筛选板块」；
@@ -1167,37 +1166,3 @@ def api_dashboard_export(q: dict | None = None, data: dict | None = None) -> dic
 _POOL_LABEL_CACHE: dict[tuple[str, str], str] = {}
 
 
-def _pool_label(pool_key: str, company_id: str = "") -> str:
-    """池的**显示名**：唯一来源 = `pool` 表，取不到才回落到 pool_key 本身。
-
-    2026-11-27：这些文案原来把池名（「润达池 / 晨越池」）写死在代码里，库里一改名
-    界面文案就跟不上 —— 这一轮统一收口到这里，**别在别处再写死中文池名**。
-    池新建/改名/删除后，`api_pool_save` / `api_pool_del` 会调 `_pool_label_clear()` 清缓存。
-
-    `company_id` 不传时按「当前企业」（`_default_company_id()`）查；多企业下若调用方
-    知道自己属于哪家企业，应显式传入，否则会拿到默认企业那个同名池的名字。
-    """
-    k = str(pool_key or "").strip()
-    cid = str(company_id or "").strip() or str(_default_company_id() or "")
-    ck = (cid, k)
-    if ck in _POOL_LABEL_CACHE:
-        return _POOL_LABEL_CACHE[ck]
-    name = ""
-    try:
-        if k:
-            name = repo_db.db.scalar(
-                "SELECT name FROM pool WHERE company_id=%s AND pool_key=%s", (cid, k)) or ""
-    except Exception:
-        name = ""
-    # 2026-12-03 修：**查询失败不写缓存**。
-    # 原来这行是 `_POOL_LABEL_CACHE[ck] = str(name) or k` —— 把「DB 瞬时不可用 / 企业
-    # 还没初始化」时的回落值（就是 pool_key 本身）缓存到进程结束。表现是界面一直显示
-    # 「main合同数据」「ledger」这类内部 key 而不是「晨越池」「润达池」，**重启才好**，
-    # 排查时几乎不可能想到是缓存。
-    # 怎么发现的：黄金快照对比里，同一份代码两个进程给出不同池名（before 是 main、
-    # after 是晨越池），顺着 source 字段查到这里。
-    # 原则：缓存成功的结果，不缓存失败的结果（失败了下次重试，一次 scalar 查询而已）。
-    if name:
-        _POOL_LABEL_CACHE[ck] = str(name)
-        return str(name)
-    return k

@@ -71,30 +71,31 @@ ATTACH_DIR = ROOT / "附件"
 import attach_store          # noqa: E402  附件存储（COS / 本地，按环境变量自动选择）
 import access_log as ACL     # noqa: E402  访问日志 / 吞掉的异常（2026-12-02，见 core/access_log.py）
 from diagnostics import _cross_lib_label_report, _header_map_selfcheck, _purge_orphans
-from api_base import (POOL_DIR, NODE_ATTACH_COL, _POOL_KEY_RE, _UNIT_SCALES, _vis_cache,
-                      _alias_hit, _attach_safe_name, _contract_ref_of, _contract_row_for_write,
+from api_base import (NODE_ATTACH_COL, POOL_DIR, _POOL_KEY_RE, _UNIT_SCALES, _alias_hit,
+                      _attach_safe_name, _contract_ref_of, _contract_row_for_write,
                       _current_company_id, _db_pool_rows, _default_company_id,
                       _ensure_contract_visible, _ensure_pool_files, _ext_col_keys,
                       _guard_contract_write, _key_aliases, _ledger_denied, _norm_pool,
-                      _num_norm, _pool_dir, _pool_of_dir, _pools_for, _ref_int,
-                      _strip_num_symbols, _vis_pair, _visible_cids, _visible_refs)
+                      _num_norm, _pool_dir, _pool_label_clear, _pool_of_dir, _pools_for,
+                      _ref_int, _strip_num_symbols, _vis_cache, _vis_pair, _visible_cids,
+                      _visible_refs)
 from api.audit import (_alerts, _audit_company, _audit_days, api_audit, api_audit_events,
                        api_leak_audit, api_patrol)
 from api.actions import (_action_contract_name, _api_actions, api_action_delete,
                          api_append_action)
-from api.contracts import (_AMOUNT_NEW_COLS, _COL_PREFERENCE, _DATE_FIELDS, _HDR_NO_PREFIX,
-                           _HEADER_ALIASES, _INT_NEW_COLS, _RAW_HEADER_ALIASES,
-                           _STD_OF_HDR_CACHE, _add_years, _alloc_cid, _api_contracts,
-                           _cell_show, _cid_seq, _contract_choices, _contract_field,
-                           _date_norm, _dec_or_zero, _ensure_ledger_files, _ext_cols_live,
-                           _extra_with_computed, _header_map_file, _header_map_in_db, _hkey,
-                           _hkey_raw, _interest_of, _invoice_count_display, _is_retention,
-                           _ledger_columns, _ledger_columns_all, _load_all, _load_raw_headers,
-                           _map_columns, _next_cid, _overdue_status, _picker_row,
-                           _pool_cid_rows, _pool_rows, _pool_sort_key, _read_csv_dicts,
-                           _retention_amount, _row_sort_key, _scope_of_dir, _std_of_header,
-                           api_add_contract, api_contract_detail, api_contract_nos,
-                           api_contract_search, api_pool_contracts_any, contract_brief)
+from api.contracts import (_add_years, _alloc_cid, _api_contracts, _cell_show, _cid_seq,
+                           _contract_choices, _contract_field, _date_norm, _dec_or_zero,
+                           _ensure_ledger_files, _ext_cols_live, _extra_with_computed,
+                           _header_map_file, _header_map_in_db, _hkey, _hkey_raw, _interest_of,
+                           _invoice_count_display, _is_retention, _ledger_columns,
+                           _ledger_columns_all, _load_all, _load_raw_headers, _map_columns,
+                           _next_cid, _overdue_status, _picker_row, _pool_cid_rows, _pool_rows,
+                           _pool_sort_key, _read_csv_dicts, _retention_amount, _row_sort_key,
+                           _scope_of_dir, _set_contract_progress, _std_of_header,
+                           api_add_contract, api_add_pool_contract, api_contract_detail,
+                           api_contract_nos, api_contract_search, api_pool_contracts_any,
+                           api_set_pool_progress, api_set_progress)
+from api.pools import (api_pool_contracts, api_pool_del, api_pool_save)
 from api.nodes import (ATTACH_SEP, NODE_SINGLE_KINDS, _MONEY_SUMMARY_COLS,
                        _NODE_AUTO_NUM_KINDS, _load_pool, _money_summary, _next_node_id,
                        _node_auto_number, _node_kind_conflict, _node_kind_dup_error,
@@ -113,10 +114,10 @@ from api.dashboard import (ALERT_GROUP_LIMIT, QUEUE_OVD_COL, SCOPE_ALL, SCOPE_LE
                            _dash_rows_from_briefs, _dash_sort_meta, _df_fmt, _df_is_num,
                            _df_nname, _df_row_ok, _df_val_label, _ledger_for_scope,
                            _live_alerts, _merge_ledgers, _norm_scope, _pool_label, _pool_queue,
-                           _q_amount, _q_int, _q_is_zero, _q_rate, _q_raw, _safe_name,
-                           _sop_tier, _sub_visible, alerts_dicts, alerts_live,
-                           api_collection_queue, api_collection_rebuild, api_dashboard,
-                           api_dashboard_export, api_overview, contract_overdue)
+                           _q_amount, _q_int, _q_is_zero, _q_rate, _q_raw, _sop_tier,
+                           _sub_visible, alerts_dicts, alerts_live, api_collection_queue,
+                           api_collection_rebuild, api_dashboard, api_dashboard_export,
+                           api_overview, contract_overdue)
 from api.imports import (EDITABLE_COLS, EDIT_COL_CN, EDIT_PRESET_VALUES, RUNTIME,
                          _AMOUNT_MAX_ABS, _DATE_FIELD_CN, _DERIVED_MONEY_COLS,
                          _FILLER_IGNORE_COLS, _IMPORT_ADVISED, _IMPORT_CN, _IMPORT_FIELDS,
@@ -318,76 +319,6 @@ def _reviewers(company_id: str = "") -> list[dict]:
 # 表结构与 `core/node_requests.py` 保留（历史数据/回滚用），运行时不再 import。
 
 
-def _set_contract_progress(data: dict, ledger_dir: Path) -> dict:
-    """按合同编号只改 `progress` 一列（「修改项目状态」模块，2026-10-16 用户要求）。
-
-    ⚠️ 只动 progress，其余列一律原样保留 —— 与「新增合同登记」是两个独立入口。
-    ⚠️ 整段持锁 + 原子落盘：巡检子进程 / 导入可能同时写 contracts.csv。
-    留空即把该合同进度清空（用户口径：不猜、留空）。
-    """
-    cid = str(data.get("contract_id", "") or "").strip()
-    if not cid:
-        return {"ok": False, "error": "合同编号为空"}
-    # 🚨 2026-11-10：这里原来**没有写权限校验** —— 片区账号能直接改别的片区合同的进度
-    # （实测：只授龙岗的账号成功改了光明那份）。池放开之后这行是必须的。
-    deny = _guard_contract_write(cid, Path(ledger_dir), "修改")
-    if deny:
-        return deny
-    progress = str(data.get("progress", "") or "").strip()
-    path = Path(ledger_dir) / "contracts.csv"
-    # 2026-11-10：删掉「文件不存在就报错」的判断 —— 库模式下台账目录没有 CSV，
-    # 这个判断让「改项目进度」在转库之后 100% 不可用（实测报"台账合同表不存在"）。
-    # repo.read_table 自己会按表名读库，文件在不在都不影响。
-    with L.ledger_write_lock(Path(ledger_dir)):
-        rows = repo.read_table(path)
-        hit = _alias_hit(cid, (r.get("contract_id", "") for r in rows))
-        if hit is None:
-            return {"ok": False, "error": f"合同不存在: {cid}"}
-        for r in rows:
-            if str(r.get("contract_id", "")) == hit:
-                r["progress"] = progress       # 只改这一列
-                break
-        repo.write_csv(path, L.merge_ledger_header(L.CONTRACT_COLS, path), rows)
-    return {"ok": True, "contract_id": hit, "progress": progress}
-
-
-def api_set_progress(data: dict) -> dict:
-    """主档「修改项目状态」入口。"""
-    _deny = _ledger_denied()
-    if _deny:
-        return _deny
-    # 2026-11-10：原来硬编码 `L.LEDGER_DIR`（池根）。数据进库后池根永远读不到行
-    # （CSV 时代池根就是空表），所以「改进度」在库模式下一直报「合同不存在」。
-    # 按合同实际所在的库定位，与改字段/加节点同一套。
-    _cid = str(data.get("contract_id", "") or "").strip()
-    _d = _pool_dir(_norm_pool(data.get("pool")))
-    return _set_contract_progress(data, _d)
-
-
-def api_set_pool_progress(data: dict) -> dict:
-    """重名池「修改项目状态」入口（独立存档，不进主档统计）。"""
-    _deny = _ensure_contract_visible(str(data.get("contract_id") or ""))
-    if _deny:
-        return _deny
-    _ensure_pool_files()
-    cid = str(data.get("contract_id", "") or "").strip()
-    if not cid:
-        return {"ok": False, "error": "合同编号为空"}
-    progress = str(data.get("progress", "") or "").strip()
-    path = POOL_DIR / "contracts.csv"
-    with L.ledger_write_lock(POOL_DIR):
-        rows = repo.read_table(path)
-        hit = _alias_hit(cid, (r.get("contract_id", "") for r in rows))
-        if hit is None:
-            return {"ok": False, "error": f"合同不存在（重名池）: {cid}"}
-        for r in rows:
-            if str(r.get("contract_id", "")) == hit:
-                r["progress"] = progress
-                break
-        repo.write_csv(path, L.merge_ledger_header(L.CONTRACT_COLS, path), rows)
-    return {"ok": True, "contract_id": hit, "progress": progress}
-
-
 # ============================================================ 导入表头快照（2026-10-16）
 # 用户口径（逐字）：「按已有的映射来，项目如果映射的是 16 个表头，手动项目也是十六个，
 # 露也是十六个，就是**导入多少表头露多少表头**。」
@@ -491,148 +422,6 @@ def _supers() -> list[dict]:
     """当前所有启用中的超管（按角色实时查，新建账号自动包含）。"""
     return [u for u in U.load_users()
             if u.get("role") == U.ROLE_SUPER and u.get("status") != U.ST_DISABLED]
-
-
-def api_pool_save(data: dict) -> dict:
-    """POST /api/pool_save —— 改名 / 新建池（超管 + 企业管理员，只动本企业）。
-
-    铁律：**key 是数据分区键，永不改**；改名只改 pool.name，不影响任何数据落在哪。
-    新建池 = 新 key（p3、p4…）+ 新目录 `台账/池N/`，之后的导入/节点/登记都能选到它。
-    """
-    me = auth.get_request_user() or {}
-    if me.get("role") not in (U.ROLE_SUPER, U.ROLE_ADMIN_ENT):
-        return {"ok": False, "error": "只有超级管理员或企业管理员可以管理池"}
-    cid = str(me.get("company_id") or "") or _default_company_id()
-    key = str(data.get("key", "") or "").strip()
-    name = str(data.get("name", "") or "").strip()
-    if not name:
-        return {"ok": False, "error": "池名称不能为空"}
-    if len(name) > 20:
-        return {"ok": False, "error": "池名称最多 20 个字"}
-    import repo_db
-    try:
-        if key:
-            k = _norm_pool(key)
-            # 2026-11-27：`_norm_pool` 会把任何认不出的值归一到 `ledger`。改名场景下
-            # 传错 key 就会把**别的池**改名（实测把「金泽池」改成「验收导入池」）。
-            # 改名必须严格按原值命中，与 api_pool_del 的口径保持一致。
-            if k != key:
-                return {"ok": False, "error": "池标识不合法（它不存在，也不允许被归一到别的池）"}
-            rows = repo_db.db.rows(
-                "SELECT pool_key FROM pool WHERE company_id=%s AND pool_key=%s", (cid, k))
-            if not rows:
-                return {"ok": False, "error": "池不存在"}
-            with repo_db.db.tx() as conn:
-                with conn.cursor() as cur:
-                    cur.execute("UPDATE pool SET name=%s WHERE company_id=%s AND pool_key=%s",
-                                (name, cid, k))
-            _pool_label_clear()      # 改名后文案必须立刻用新名字
-            return {"ok": True, "key": k, "pools": _pools_for(cid)}
-        # 新建：序号接着现有 pN 往后
-        rows = repo_db.db.rows(
-            "SELECT pool_key FROM pool WHERE company_id=%s AND pool_key LIKE 'p%%'", (cid,))
-        nums = [int(str(r["pool_key"])[1:]) for r in rows
-                if str(r["pool_key"])[1:].isdigit()]
-        nxt = max(nums + [2]) + 1
-        k = "p" + str(nxt)
-        with repo_db.db.tx() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO pool (pool_key, company_id, name, sort_no, status, created_at) "
-                    "VALUES (%s, %s, %s, %s, 'active', %s)",
-                    (k, cid, name, nxt, CQ._now()))
-    except Exception as e:
-        msg = str(e)
-        if "uk_pool_name" in msg or "Duplicate entry" in msg:
-            return {"ok": False, "error": f"本企业已有叫「{name}」的池，换个名字"}
-        return {"ok": False, "error": f"保存池失败：{msg}"}
-    # 2026-11-27：新池不再建 `lib` 记录、也不建磁盘目录。
-    # 原来这两步是「让登记/节点/编辑找得到容器」的必要动作；库下线后容器就是 pool 表那一行，
-    # 数据直接写 `contract.pool_key = k`，磁盘目录与读写无关。
-    _pool_label_clear()          # 新池也要让 _pool_label 能查到
-    return {"ok": True, "key": k, "name": name, "pools": _pools_for(cid)}
-
-
-def api_pool_del(data: dict) -> dict:
-    """POST /api/pool_del —— 删除一个池（超管 + 企业管理员，只动本企业）。
-
-    四道闸，任一不过都拒绝：
-      ① 权限：只有 super / ent_admin
-      ② 池必须存在（且属于本企业）
-      ③ **池内不能有合同** —— 有数据就先去迁走，绝不级联删业务数据
-      ④ 本企业至少保留一个池（否则界面没有可选的池，导入/登记全断）
-
-    物理目录**不删**：只清 pool 记录。理由同「删企业不级联」—— 宁可留一个空目录，
-    也不要冒删错文件夹的风险。2026-11-27 起库已下线，池记录就是唯一容器。
-    """
-    me = auth.get_request_user() or {}
-    role = me.get("role")
-    if role not in (U.ROLE_SUPER, U.ROLE_ADMIN_ENT):
-        return {"ok": False, "error": "只有超级管理员或企业管理员可以管理池"}
-    import repo_db
-    # —— 企业归属（2026-11-11 加固，防删到别家）——
-    # 企业管理员：**强制**本企业，入参里的 company_id 一律无视。
-    # 超级管理员：可用 company_id 显式指定（必须存在），缺省才取默认企业。
-    # 池 key（ledger/main/p3…）是**企业内局部编号**，两家企业可能都有 p3，
-    # 所以 key 必须和企业一起定位，绝不能只按 key 删。
-    if role == U.ROLE_SUPER:
-        cid = str(data.get("company_id") or "").strip()
-        if cid:
-            if not repo_db.db.rows("SELECT id FROM company WHERE id=%s", (cid,)):
-                return {"ok": False, "error": "企业不存在"}
-        else:
-            cid = _default_company_id()
-    else:
-        cid = str(me.get("company_id") or "").strip()
-        if not cid:
-            return {"ok": False, "error": "当前账号没有企业归属，无法管理池"}
-
-    key = str(data.get("key", "") or "").strip()
-    if not key:
-        return {"ok": False, "error": "缺少池标识"}
-    # ⚠️ 这里**不做 `_norm_pool` 兜底**：那个函数把任何无法识别的值（含 `../../x`）
-    # 归一到 `ledger`，在删除场景下等于「乱传一个 key 就删池1」。删除必须严格按原值查。
-    rows = repo_db.db.rows(
-        "SELECT pool_key, name FROM pool WHERE company_id=%s AND pool_key=%s", (cid, key))
-    if not rows:
-        return {"ok": False, "error": "池不存在"}
-    k = str(rows[0].get("pool_key") or key)
-    pool_name = str(rows[0].get("name") or k)
-
-    # ③ 有合同就拒（直接数 pool_key，不看文件在不在）
-    try:
-        cnt = repo_db.db.rows(
-            "SELECT COUNT(*) AS n FROM contract "
-            "WHERE pool_key=%s AND company_id=%s", (k, cid))
-        n_contract = int((cnt[0] or {}).get("n") or 0)
-    except Exception as e:
-        return {"ok": False, "error": f"统计池内合同失败：{e}"}
-    if n_contract > 0:
-        return {"ok": False,
-                "error": f"「{pool_name}」里还有 {n_contract} 份合同，不能删除。"
-                         f"要删请先迁走或清空这些合同。"}
-
-    # ④ 至少留一个池
-    total = repo_db.db.rows(
-        "SELECT COUNT(*) AS n FROM pool WHERE company_id=%s AND status<>'disabled'", (cid,))
-    if int((total[0] or {}).get("n") or 0) <= 1:
-        return {"ok": False, "error": "至少要保留一个池，最后一个池不能删"}
-
-    try:
-        with repo_db.db.tx() as conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM pool WHERE pool_key=%s AND company_id=%s", (k, cid))
-                # 2026-11-27：lib 表已下线，原来靠 `fk_hm_lib` / `fk_ext_lib` 的 CASCADE
-                # 顺手清掉表头字典与扩展列，现在必须在这里显式清 —— 否则池删了、
-                # 字典留着，将来再建同名池会「继承」上一个池的列名。
-                cur.execute("DELETE FROM header_map WHERE pool_key=%s AND company_id=%s", (k, cid))
-                cur.execute("DELETE FROM ext_col WHERE pool_key=%s AND company_id=%s", (k, cid))
-    except Exception as e:
-        return {"ok": False, "error": f"删除池失败：{e}"}
-
-    left = _pools_for(cid)
-    _pool_label_clear()          # 删掉的池不许再出现在文案里
-    return {"ok": True, "key": k, "name": pool_name, "pools": left}
 
 
 def api_company_del_request(data: dict) -> dict:
@@ -1064,11 +853,6 @@ def _ensure_builtin_admin() -> None:
 # ---------------------------------------------------------------- 池显示名（唯一来源）
 
 
-def _pool_label_clear() -> None:
-    """池增删改后必须调：否则同一进程里还返回旧名字。"""
-    _POOL_LABEL_CACHE.clear()
-
-
 # ======================================================== 写操作越权校验（2026-10-23）
 # 读接口已经按身份筛行，但**写接口必须自己再判一次**：
 #   · 看不见的行，不许改、不许加节点、不许记动作、不许传凭证
@@ -1084,115 +868,6 @@ BAD_CHARS = "\\/:*?\"<>|"
 # 它们存在的唯一目的是「把库名拼成磁盘目录」，数据搬进 MySQL 后这条路径只做一件事：
 # 绕一圈回到池目录。现在调用点一律直接用 `_pool_dir(pool)`，少一次查库、少一个坑
 # （旧的 `_dir_of_contract` 在 db 模式下要查一次 `JOIN lib` 才敢返回目录）。
-
-
-def api_pool_contracts(q: dict | None = None) -> dict:
-    """重名池合同列表（与主档 `/api/contracts` 同结构、同列，只是数据源是池目录）。
-
-    ⚠️ 纯只读池：**不并入** `/api/overview` / `/api/dashboard` /
-    `/api/collection_queue` 等主档统计 —— 池内数据独立存档（用户口径 2026-10-16）。"""
-    cfg = load_cfg()
-    d = POOL_DIR
-    led = L.load_ledger(d)
-    today = date.today()
-    # 2026-11-10 隔离补漏：原来返回池内全部合同 —— 龙岗经理能看到光明、大鹏…
-    _vis = _visible_cids()
-    return {"contracts": [contract_brief(led, cfg, c, today)
-                          for c in sorted(led.contracts, key=_row_sort_key)
-                          if _vis is None or c.contract_id in _vis],
-            "extra_cols": _ext_cols_live("contracts", d),
-            # 2026-10-23：表格展示列 = 本池源表表头
-            "columns": _ledger_columns_all(d)}
-
-
-def api_add_pool_contract(data: dict) -> dict:
-    """重名池新增合同：与主档同字段；编号留空 → 自动分配纯数字（001、002…，与第一个池同一套）。"""
-    # 2026-10-20：与主档同口径，只强制「项目名称」，日期/金额填了才校验、留空放行。
-    required = ["name"]
-    missing = [k for k in required if not str(data.get(k, "")).strip()]
-    if missing:
-        return {"ok": False, "error": f"必填字段缺失: {missing}"}
-    if str(data.get("sign_date", "")).strip():
-        try:
-            date.fromisoformat(str(data["sign_date"]))
-        except Exception as e:
-            return {"ok": False, "error": f"日期格式错误: {e}"}
-    if str(data.get("amount", "")).strip():
-        try:
-            Decimal(str(data["amount"]))
-        except Exception as e:
-            return {"ok": False, "error": f"金额格式错误: {e}"}
-    # 2026-11-23：片区改为动态字典（`_zone_values`），**任何非空值都合法** ——
-    # 不再是固定 8 项，所以这里只做归一（占位写法→无片区）和长度保护，不做白名单拒绝。
-    _z = L.normalize_zone(str(data.get("zone", "") or ""))
-    if len(_z) > 32:
-        return {"ok": False, "error": f"所属片区名太长（{len(_z)} 字），最多 32 字"}
-    data = dict(data); data["zone"] = _z
-    # 2026-10-23：非经营部/超管 录入的合同**自动归到自己名下**（owner=自己），
-    # 否则新建完他自己看不到这条（owner 为空只有经营部可见）。
-    _s = repo.current_session()
-    # 片区没填 → 用当前账号归属的片区（项目负责人/片区经理都可能是这种情形），
-    # 否则片区经理看不到"片区内项目负责人写入的数据"（片区为空只对经营部可见）
-    if not str(data.get("zone", "") or "").strip() and _s.zones:
-        data["zone"] = _s.zones[0]
-    # 2026-10-23 用户权限口径（脑图）：「经营部 补充：新增晨越池数据【必须手动选片区】」。
-    # 经营部/超管没有绑定片区（_s.zones 为空），走到这里 zone 仍为空就必须拒绝 ——
-    # 片区经理取数靠「数据片区 = 我的绑定片区」，没标片区的记录他们永远看不到，
-    # 等于这条数据静默只对经营部可见；与其事后发现漏了，不如提交时就拦住。
-    if not str(data.get("zone", "") or "").strip():
-        return {"ok": False,
-                "error": f"请先选择「所属片区」—— {_pool_label('main')}数据按片区分派给片区经理，未标片区的记录他们看不到"}
-    cfg_cols = L.CONTRACT_COLS
-    _d_main = _pool_dir("main")
-    path = _d_main / "contracts.csv"
-    ext_keys = _ext_col_keys("contracts", _d_main)
-    _ensure_pool_files()
-    # 整段持锁 + 原子落盘（与主档 api_add_contract 同因：并发登记会丢行/写坏表）
-    with L.ledger_write_lock(POOL_DIR):
-        rows = repo.read_table(path)
-        typed = str(data.get("contract_id", "") or "").strip()
-        # 2026-11-28：编号与第一个池**完全同一套**（纯数字 001/002，无前缀），
-        # 原来这里发 `num{n}`、docstring 还写着 `re{n}`，两套前缀一起废掉。
-        _pool_ids = _pool_cid_rows("main")
-        cid = typed or _next_cid([r.get(k) for r in _pool_ids
-                                  for k in ("contract_id", "contract_no")])
-        if not typed:
-            cid = _alloc_cid(cid, {str(r.get("contract_id", "")) for r in _pool_ids})
-        dup = _alias_hit(cid, (r.get("contract_id", "") for r in rows))
-        if dup is not None:
-            if typed:
-                same = "" if dup == cid else f"（池内键 {dup}）"
-                return {"ok": False, "error": f"重名池编号已存在: {cid}{same}"}
-            return {"ok": False, "error": f"重名池编号冲突: {cid}"}
-        row = {k: str(data.get(k, "") or "") for k in cfg_cols}
-        row["contract_id"] = cid
-        row["amount"] = f"{Decimal(str(data['amount'])):.2f}" if str(data.get("amount", "")).strip() else ""
-        for k in ext_keys:                     # 动态列：未填即空
-            row[k] = str(data.get(k, "") or "")
-        for nc in _AMOUNT_NEW_COLS:
-            if str(row.get(nc, "")).strip():
-                try:
-                    row[nc] = f"{Decimal(_num_norm(row[nc]) or '0'):.2f}"
-                except Exception:
-                    row[nc] = ""
-        for nc in _INT_NEW_COLS:
-            if str(row.get(nc, "")).strip():
-                try:
-                    row[nc] = str(int(Decimal(_num_norm(row[nc]) or "0")))
-                except Exception:
-                    row[nc] = ""
-        for df in _DATE_FIELDS:
-            if df != "sign_date" and str(row.get(df, "")).strip():
-                row[df] = _date_norm(row[df])
-        row["source"] = "manual"      # 池内合同也是界面手动登记 → 序号后带「手」标（与主档一致）
-        row["company_id"] = _current_company_id()   # 2026-11-10 企业归属
-        row.setdefault("dispute_clause", "LITIGATION")
-        row.setdefault("status", "ACTIVE")
-        if not row.get("cp_type"):
-            row["cp_type"] = "ORGAN"
-        rows.append(row)
-        repo.write_csv(path, L.merge_ledger_header(cfg_cols, path, ext_keys), rows)
-    return {"ok": True, "contract_id": cid, "auto_key": not typed}
 
 
 # ---------------------------------------------------------------- 导入：行级拆分（2026-12-02）

@@ -29,9 +29,9 @@ import users as U
 from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
                      rule_from_config, statute_days_remaining)
 
-from api.dashboard import _safe_name   # 文件名净化（唯一实现在 dashboard，别在这里另写一份）
 from api.contracts import (_add_years, _cell_show, _overdue_status)
-from api_base import (ROOT, RUNTIME, _ensure_contract_visible, _load_all, _ref_int, _visible_cids)
+from api_base import (ROOT, RUNTIME, _ensure_contract_visible, _load_all, _ref_int, _safe_name,
+                      _visible_cids)
 
 def api_drafts(cid: str | None = None) -> list[dict]:
     """草稿库列表。**按修改时间倒序**（最新生成的排最上面）。

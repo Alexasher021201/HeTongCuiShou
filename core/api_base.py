@@ -539,6 +539,63 @@ def _date_norm(val: str) -> str:
     return d.isoformat() if d else ""
 
 
+# ---------------------------------------------------------------- 文件名净化（通用）
+
+
+
+# ---------------------------------------------------------------- 池显示名（2026-12-03 收拢）
+# 原来 `_pool_label` 在 dashboard、`_pool_label_clear` 在 pools —— 池名是「池」的属性，
+# 被合同/池/驾驶舱三处共用，住哪个业务模块都会让另外两个反向依赖它。
+# 唯一来源仍是 `pool` 表；失败不写缓存（2026-12-02 修过的那个 bug）。
+
+
+
+
+_safe_name = L.safe_name        # 文件名净化（与 ledger.safe_name 同一实现，别另写一份）
+_POOL_LABEL_CACHE: dict = {}   # (企业id, 池key) -> 显示名；池改名/增删后由 _pool_label_clear() 清
+
+
+def _pool_label(pool_key: str, company_id: str = "") -> str:
+    """池的**显示名**：唯一来源 = `pool` 表，取不到才回落到 pool_key 本身。
+
+    2026-11-27：这些文案原来把池名（「润达池 / 晨越池」）写死在代码里，库里一改名
+    界面文案就跟不上 —— 这一轮统一收口到这里，**别在别处再写死中文池名**。
+    池新建/改名/删除后，`api_pool_save` / `api_pool_del` 会调 `_pool_label_clear()` 清缓存。
+
+    `company_id` 不传时按「当前企业」（`_default_company_id()`）查；多企业下若调用方
+    知道自己属于哪家企业，应显式传入，否则会拿到默认企业那个同名池的名字。
+    """
+    k = str(pool_key or "").strip()
+    cid = str(company_id or "").strip() or str(_default_company_id() or "")
+    ck = (cid, k)
+    if ck in _POOL_LABEL_CACHE:
+        return _POOL_LABEL_CACHE[ck]
+    name = ""
+    try:
+        if k:
+            name = repo_db.db.scalar(
+                "SELECT name FROM pool WHERE company_id=%s AND pool_key=%s", (cid, k)) or ""
+    except Exception:
+        name = ""
+    # 2026-12-03 修：**查询失败不写缓存**。
+    # 原来这行是 `_POOL_LABEL_CACHE[ck] = str(name) or k` —— 把「DB 瞬时不可用 / 企业
+    # 还没初始化」时的回落值（就是 pool_key 本身）缓存到进程结束。表现是界面一直显示
+    # 「main合同数据」「ledger」这类内部 key 而不是「晨越池」「润达池」，**重启才好**，
+    # 排查时几乎不可能想到是缓存。
+    # 怎么发现的：黄金快照对比里，同一份代码两个进程给出不同池名（before 是 main、
+    # after 是晨越池），顺着 source 字段查到这里。
+    # 原则：缓存成功的结果，不缓存失败的结果（失败了下次重试，一次 scalar 查询而已）。
+    if name:
+        _POOL_LABEL_CACHE[ck] = str(name)
+        return str(name)
+    return k
+
+
+def _pool_label_clear() -> None:
+    """池增删改后必须调：否则同一进程里还返回旧名字。"""
+    _POOL_LABEL_CACHE.clear()
+
+
 # ---------------------------------------------------------------- 读台账（唯一入口，2026-12-03 收拢）
 # 原来 `_load_pool` 住 api/nodes.py、`_load_pool_ledger` 住 api/attachments.py ——
 # 「怎么读一份台账」这种最基础的动作，散落在业务模块里，别的地方要用只能猜它在哪。
