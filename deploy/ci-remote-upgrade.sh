@@ -60,7 +60,7 @@ APP_IMAGE="htcs:${VER}" docker compose -f docker-compose.yml up -d app
 echo "──── 6/6 健康检查（30 × 2s）────"
 for _ in $(seq 1 30); do
   BODY="$(curl -fsS -m 3 http://127.0.0.1:8771/healthz 2>/dev/null || true)"
-  if printf '%s' "$BODY" | grep -q "\"version\":\"${VER}\""; then
+  if printf '%s' "$BODY" | grep -Eq "\"version\":[[:space:]]*\"${VER}\""; then
     echo "$BODY"
     echo
     echo "[成功] 已上线 ${VER}（旧镜像 ${OLD_IMAGE} 仍在本地，可随时回滚）"
