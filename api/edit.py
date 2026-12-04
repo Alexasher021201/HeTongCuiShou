@@ -426,7 +426,19 @@ def _edit_field_set(data: dict, ledger_dir: Path, pool: bool = False) -> dict:
     fields, values = _edit_fields_for_contract(cid, path, pool)
     # 回显**归一化后的真实主键**（输入 `39` / `39` 与 `039` 归一，旧键 `CY-0039` 也认），否则下游 extras 找不到行
     real_cid = _edit_resolve_soft(cid, path, pool)
+    # 2026-12-04 用户口径：手动登记的合同改「回款金额」会直接被拒（没有导入的「合同款」
+    # 汇总节点，见 _plan_paid_edit）。与其让用户填完再挨一句报错，不如在这一栏就说明白：
+    # 这里把"能不能在这一栏改"一起回给前端，前端据此置灰 + 给一句去哪儿改的提示。
+    _pk = "main" if pool else _norm_pool(str(data.get("pool") or "") or "ledger")
+    try:
+        _paid_locked = _opening_node_of(str(real_cid or cid), _pk, data.get("ref")) is None
+    except Exception:
+        _paid_locked = False
+    _paid_hint = ("这份合同没有导入的「合同款」汇总节点（手动登记，或导入时已拆成明细），"
+                  "「回款金额」不能在这一栏改 —— 请点开「开票节点」，用「新增收款」逐笔记账。"
+                  if _paid_locked else "")
     return {"ok": True, "contract_id": real_cid, "fields": fields,
+            "paid_locked": _paid_locked, "paid_lock_hint": _paid_hint,
             "labels": {f: EDIT_COL_CN.get(f, f) for f in fields},
             "values": values,
             # 用户口径：**只有「项目名称」栏**带搜索 + ▾ 二级菜单（选项目 → 其余栏自动同步）；

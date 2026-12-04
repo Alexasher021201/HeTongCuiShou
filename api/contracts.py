@@ -779,6 +779,12 @@ def api_add_contract(data: dict) -> dict:
     if len(_z) > 32:
         return {"ok": False, "error": f"所属片区名太长（{len(_z)} 字），最多 32 字"}
     data = dict(data); data["zone"] = _z
+    # 2026-12-04 用户口径：登记时只填了「实际合同额」、没填「合同额（元）」，
+    # 台账「合同额（元）」列就一直显示 "/"（那是源表原值 amount_orig，不会跟着实际合同额走）。
+    # 这里留空时用实际合同额补上：只影响这一列的显示/排序，**不动任何业务口径**
+    # （基数仍是 amount＝实际合同额）。两栏都填了则尊重用户填的值。
+    if not str(data.get("amount_orig", "") or "").strip() and str(data.get("amount", "") or "").strip():
+        data["amount_orig"] = str(data["amount"])
     # 非经营部/超管 录入的合同**自动归到自己名下**（owner=自己），
     # 否则新建完他自己看不到这条（owner 为空只有经营部可见）。
     _s = repo.current_session()
@@ -1577,6 +1583,12 @@ def api_add_pool_contract(data: dict) -> dict:
     if len(_z) > 32:
         return {"ok": False, "error": f"所属片区名太长（{len(_z)} 字），最多 32 字"}
     data = dict(data); data["zone"] = _z
+    # 2026-12-04 用户口径：登记时只填了「实际合同额」、没填「合同额（元）」，
+    # 台账「合同额（元）」列就一直显示 "/"（那是源表原值 amount_orig，不会跟着实际合同额走）。
+    # 这里留空时用实际合同额补上：只影响这一列的显示/排序，**不动任何业务口径**
+    # （基数仍是 amount＝实际合同额）。两栏都填了则尊重用户填的值。
+    if not str(data.get("amount_orig", "") or "").strip() and str(data.get("amount", "") or "").strip():
+        data["amount_orig"] = str(data["amount"])
     # 非经营部/超管 录入的合同**自动归到自己名下**（owner=自己），
     # 否则新建完他自己看不到这条（owner 为空只有经营部可见）。
     _s = repo.current_session()

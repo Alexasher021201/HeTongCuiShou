@@ -7718,6 +7718,25 @@ function edPool() {
   return ($("#ed-pool") || {}).value || "ledger";
 }
 
+/* 2026-12-04 用户口径：台账里点了某一行（该行高亮）→ 再点「台账修改」，
+ * 默认就改这一条，不用每次手工按编号/名称检索。
+ * 高亮行里带着节点按钮（data-node-cid / data-node-ref），从它取编号即可；
+ * 池已由 lgSyncModalPool 同步成当前池，所以直接按该池的表格找。 */
+async function edPrefillFromActiveRow() {
+  const pool = edPool();
+  const tbl = document.getElementById(pool === "main" ? "rm-contracts" : "lg-contracts");
+  const tr = tbl && tbl.querySelector("tbody tr.row-active");
+  if (!tr) return false;
+  const nb = tr.querySelector("[data-node-cid]");
+  const cid = nb ? String(nb.getAttribute("data-node-cid") || "") : "";
+  if (!cid) return false;
+  const q = $("#ed-search-q");
+  if (q) q.value = cid;                          // 检索框回显，用户能看到当前在改哪一条
+  const qtip = $("#ed-search-tip");
+  if (qtip) qtip.textContent = "已带出台账选中的这一行";
+  try { await edLoadFields(cid, true); return true; } catch (e) { return false; }
+}
+
 /* 拉取该合同能改的栏 + 候选 + 当前值，并重建整块表单。
  * 卡片全量渲染（2026-10-17 用户口径）：优先用服务端给的 `all_fields`（导入表**全量表头**）
  * 渲染 —— 18 栏全部可填（仅「项目名称」带搜索 + ▾ 二级菜单）。
@@ -7785,6 +7804,7 @@ async function edLoadFields(cid, keepPool) {
     }
 
     edRenderExtras(d.extras || {});
+    edApplyPaidLock(!!d.paid_locked, d.paid_lock_hint || "");   // 回款金额能否在这一栏改（后端判定）
     // 2026-12-01：档案编号只读回显 + 日期控件绑定（日历选择器）
     const cidEl = $("#ed-cid");
     if (cidEl) cidEl.textContent = edLabel(edCurrentCid) || "—";
@@ -7802,6 +7822,34 @@ async function edLoadFields(cid, keepPool) {
   } catch (e) {
     $("#ed-tip").textContent = "载入失败：" + e.message;
     toast("台账修改载入失败：" + e.message, "err");
+  }
+}
+
+/* 2026-12-04：「回款金额」这一栏能不能改，由后端判断后下发（paid_locked）。
+ * 手动登记的合同没有导入的「合同款」汇总节点，改这一栏必然被拒 —— 与其让用户填完
+ * 再吃一句「保存失败」，不如直接置灰并把"去哪儿记收款"写在下面。 */
+function edApplyPaidLock(locked, hint) {
+  const inp = $("#ed-in-paid_amount");
+  if (!inp) return;
+  const fld = inp.closest(".field");
+  if (fld) {
+    const old = fld.querySelector(".ed-lock-note");
+    if (old) old.remove();
+    if (locked) {
+      const n = document.createElement("div");
+      n.className = "ed-lock-note";
+      n.textContent = hint || "这一栏改不了：请到「开票节点」里用「新增收款」记账";
+      fld.appendChild(n);
+    }
+  }
+  if (locked) {
+    inp.readOnly = true;
+    inp.classList.add("ed-locked");
+    inp.title = hint || "";
+  } else {
+    inp.readOnly = false;
+    inp.classList.remove("ed-locked");
+    inp.removeAttribute("title");
   }
 }
 
@@ -11115,7 +11163,11 @@ document.addEventListener("click", function (e) {
   if (t.closest("#lg-open-imp")) { lgSyncModalPool("#imp-pool"); lgModalOpen("#imp-card", "导入数据"); return; }
   if (t.closest("#lg-open-ct")) { lgSyncModalPool("#ct-pool"); lgModalOpen("#ct-card", "新增合同登记"); return; }
   // 2026-11-23：台账修改从"页面上常驻的卡片"改成按钮+弹窗，与「新增登记」「导入数据」一致。
-  if (t.closest("#lg-open-ed")) { lgSyncModalPool("#ed-pool"); lgModalOpen("#ed-card", "台账修改"); return; }
+  if (t.closest("#lg-open-ed")) {
+    lgSyncModalPool("#ed-pool"); lgModalOpen("#ed-card", "台账修改");
+    edPrefillFromActiveRow();          // 2026-12-04：带出台账里选中的那一行
+    return;
+  }
   if (t.closest("#lg-modal-x") || t.closest("#lg-modal-mask")) { lgModalClose(); return; }
 });
 document.addEventListener("keydown", function (e) {
