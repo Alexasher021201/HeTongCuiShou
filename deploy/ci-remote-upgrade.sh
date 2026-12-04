@@ -39,6 +39,8 @@ fi
 echo "发布包：$BUNDLE"
 
 cd "$APP_DIR"
+[ -f docker-compose.yml ] || { echo "[失败] $APP_DIR 下没有 docker-compose.yml，确认 APP_DIR 是否正确"; exit 1; }
+mkdir -p backups releases          # 服务器上可能还没建，缺了 cp/tar 会直接失败
 
 OLD_IMAGE="$(docker inspect htcs-app --format '{{.Config.Image}}' 2>/dev/null || echo '未知')"
 echo "当前线上镜像：$OLD_IMAGE → 目标：htcs:${VER}"
