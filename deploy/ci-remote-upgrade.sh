@@ -68,7 +68,8 @@ echo "──── 3/6 载入镜像 ────"
 docker load -i "$IMG"
 
 echo "──── 4/6 改 compose 的 image tag（正则替换，不依赖行号）────"
-sed -i -E "s#(image:.*htcs:)[0-9][0-9.]*#\1${VER}#" docker-compose.yml
+# 只用「行内定位 + 直接替换版本串」，不用 \1 反向引用——\1 紧跟数字在部分 sed 上是未定义行为
+sed -i -E "/^[[:space:]]*image:.*htcs:/ s#htcs:[0-9][0-9.]*#htcs:${VER}#" docker-compose.yml
 grep -n '^[[:space:]]*image:' docker-compose.yml
 docker compose -f docker-compose.yml config --quiet && echo "compose 语法 OK"
 
