@@ -41,7 +41,7 @@ ok "数据目录就绪：$(pwd)/data"
 step "3/5 加载镜像"
 # 2026-11-16：原来这里写死 htcc:1.2.0 —— 镜像早就 1.2.16 了，脚本还在找 1.2.0 的包，
 # 一跑就「找不到 htcc-1.2.0.tar」。改成变量，默认与 docker-compose.yml 一致。
-APP_IMAGE="${APP_IMAGE:-htcs:1.2.209}"
+APP_IMAGE="${APP_IMAGE:-htcs:1.2.210}"
 if docker image inspect "$APP_IMAGE" >/dev/null 2>&1; then
   ok "应用镜像已存在：$APP_IMAGE"
 else

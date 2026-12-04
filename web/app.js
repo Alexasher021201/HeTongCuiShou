@@ -4328,11 +4328,16 @@ function lgNodeCell(c, pool) {
   const clickable = ns.length > 0 || writable;
   const tip = ns.length ? "查看应收节点 / 新增收款"
             : (writable ? "该合同还没有明细节点，点这里新增" : "该合同还没有应收节点");
+  /* 2026-12-04 线上 bug：只读身份（如项目负责人）看到 0 节点的合同时，这个按钮是 disabled 的，
+   * 当时**没带 data-node-cid / data-node-ref** —— 而首页点编号跳台账的定位（gotoLedgerContract）
+   * 正是靠这两个属性找行的，于是「明明列表里有这份合同」却报"没找到"（fuzeren 点 CY-JL-2020-011）。
+   * 现在两分支都带属性：属性只用于定位，disabled 照样点不动抽屉。 */
   const html = clickable
     ? `<button type="button" class="al-note-btn node-btn${ns.length ? " has" : ""}"`
       + ` data-node-cid="${esc(c.contract_id)}" data-node-ref="${esc(String(c.id || ''))}"`
       + ` data-node-pool="${esc(p)}" title="${tip}">节点 ${paidN}/${ns.length}</button>`
     : `<button type="button" class="al-note-btn node-btn" disabled`
+      + ` data-node-cid="${esc(c.contract_id)}" data-node-ref="${esc(String(c.id || ''))}"`
       + ` title="${tip}">节点 0/0</button>`;
   return [rowVal, html];
 }
@@ -4612,20 +4617,22 @@ async function gotoLedgerContract(cid, ref, name) {
   /* 2026-12-01 QA 修复：台账若正带着列筛选，目标行可能被筛掉 → 原来只弹一句「没找到」。
    * 用户点编号就是要看这一行，所以先把这池的列筛选清掉、回第 1 页再找。 */
   if (Object.keys(F.filters || {}).length) { F.filters = {}; F.page = 1; tfBody(F); }
-  const needle = ref ? ('data-node-ref="' + String(ref) + '"')
-                     : ('data-node-cid="' + String(cid) + '"');
   const nm = String(name || "").trim();
-  const rowHit = function (h) {
-    const all = h.join("");
-    if (all.indexOf(needle) < 0) return false;
-    // 有名称时要求同一行也含名称（同编号两份合同靠它区分）
-    return !nm || all.indexOf(esc(nm)) >= 0 || all.indexOf(nm.slice(0, 12)) >= 0;
-  };
-  let idx = (F.html || []).findIndex(rowHit);
-  if (idx < 0) idx = (F.html || []).findIndex(function (h) { return h.join("").indexOf(needle) >= 0; });
+  const refNeedle = ref ? ('data-node-ref="' + String(ref) + '"') : "";
+  const cidNeedle = cid ? ('data-node-cid="' + String(cid) + '"') : "";
+  const hasName = function (all) { return !nm || all.indexOf(esc(nm)) >= 0 || all.indexOf(nm.slice(0, 12)) >= 0; };
+  const html = F.html || [];
+  /* 依次尝试：ref+名称 → 编号+名称 → 编号 → ref。
+   * 2026-12-04：原来只认 ref，ref 一旦对不上（比如那行渲染时没带属性）就直接判"没找到"，
+   * 明明列表里有这份合同 —— 现在退回按编号找，同编号两份时靠名称区分。 */
+  let idx = -1;
+  if (refNeedle) idx = html.findIndex(function (h) { const a = h.join(""); return a.indexOf(refNeedle) >= 0 && hasName(a); });
+  if (idx < 0 && cidNeedle) idx = html.findIndex(function (h) { const a = h.join(""); return a.indexOf(cidNeedle) >= 0 && hasName(a); });
+  if (idx < 0 && cidNeedle) idx = html.findIndex(function (h) { return h.join("").indexOf(cidNeedle) >= 0; });
+  if (idx < 0 && refNeedle) idx = html.findIndex(function (h) { return h.join("").indexOf(refNeedle) >= 0; });
   if (idx < 0) {
-    toast("已切到「" + poolName(pool) + "」，但这里没找到 " + String(cid || ref || "这份合同")
-      + "（可能被列筛选挡住了）", "err");
+    toast("已切到「" + poolName(pool) + "」，但列表里没找到 " + String(cid || ref || "这份合同")
+      + " —— 可能被搜索/列筛选挡住了", "err");
     return false;
   }
   // ③ 跳到它所在的那一页，再滚到这一行并闪一下

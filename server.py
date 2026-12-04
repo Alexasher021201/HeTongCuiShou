@@ -52,7 +52,7 @@ from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
 #   ⚠️ 容器里必须绑 0.0.0.0，否则宿主机转发进来的请求进不来。
 PORT = int(os.environ.get("APP_PORT") or os.environ.get("PORT") or 8771)
 HOST = os.environ.get("APP_HOST") or "127.0.0.1"
-APP_VERSION = "1.2.209"
+APP_VERSION = "1.2.210"
 # 进程启动时间（2026-11-16，healthz 返回）：用来判断「代码改了但服务没重启」。
 # 实测事故：进程 10:47 启动、server.py 11:39 修改 → 导出仍然是 0 行，
 # 而版本号两边都是 1.2.15，看不出差别。比对「启动时间 vs server.py 的 mtime」即可。
