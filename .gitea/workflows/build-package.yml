@@ -28,8 +28,9 @@ on:
 
 env:
   APP_NAME: htcs
-  # 国内机器直连 docker.io 常超时；云上 runner 保持官方地址即可
-  BASE_IMAGE: python:3.12-slim-bookworm
+  # runner 所在机器（NAS 192.168.100.2）直连 docker.io 解析不稳，统一走镜像站。
+  # 换到能直连外网的构建机时改回 python:3.12-slim-bookworm 即可。
+  BASE_IMAGE: docker.m.daocloud.io/library/python:3.12-slim-bookworm
 
 jobs:
   build-and-package:
