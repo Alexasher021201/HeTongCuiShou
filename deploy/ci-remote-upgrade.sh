@@ -2,8 +2,9 @@
 # 合同催收管理系统 —— 云服务器端升级脚本（由 Gitea Actions 通过 ssh 管道执行）
 #
 # 用法（在服务器上，root）：
-#   sudo -n bash -s -- 1.2.209 < ci-remote-upgrade.sh
-# 前置：发布包已放在 /opt/apps/htcs/releases/htcs-<版本>-deploy.tar.gz
+#   sudo bash -s -- 1.2.210                     # 自动找包
+#   sudo bash -s -- 1.2.210 /path/xxx-deploy.tar  # 指定包
+#   自动找包顺序：/opt/apps/htcs/releases → 当前目录 → /home/*/version/<版本>/
 #
 # 只做六件事，且**不覆盖服务器上的 docker-compose.yml 与 .env**：
 #   备份 compose → 解包到临时目录 → docker load → 改 compose 里的 image tag
@@ -14,13 +15,30 @@
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/apps/htcs}"
-VER="${1:?用法: sudo bash -s -- <版本号>}"
-BUNDLE="$APP_DIR/releases/htcs-${VER}-deploy.tar"
-[ -f "$BUNDLE" ] || BUNDLE="$APP_DIR/releases/htcs-${VER}-deploy.tar.gz"   # 兼容旧的压缩包
+VER="${1:?用法: sudo bash -s -- <版本号> [发布包路径]}"
+BUNDLE="${2:-}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
+# 找发布包：显式路径 → 惯例目录 → 当前目录 → /home/*/version/<版本>/
+if [ -z "$BUNDLE" ]; then
+  for f in \
+    "$APP_DIR/releases/htcs-${VER}-deploy.tar" \
+    "$APP_DIR/releases/htcs-${VER}-deploy.tar.gz" \
+    "$PWD/htcs-${VER}-deploy.tar" \
+    "$PWD/htcs-${VER}-deploy.tar.gz" \
+    "/home/${SUDO_USER:-root}/version/${VER}/htcs-${VER}-deploy.tar" \
+    "/home/${SUDO_USER:-root}/version/${VER}/htcs-${VER}-deploy.tar.gz"; do
+    if [ -f "$f" ]; then BUNDLE="$(readlink -f "$f")"; break; fi
+  done
+fi
+[ -n "$BUNDLE" ] && [ -f "$BUNDLE" ] || {
+  echo "[失败] 找不到发布包 htcs-${VER}-deploy.tar"
+  echo "用法: sudo bash -s -- ${VER} /绝对路径/htcs-${VER}-deploy.tar"
+  exit 1
+}
+echo "发布包：$BUNDLE"
+
 cd "$APP_DIR"
-[ -f "$BUNDLE" ] || { echo "[失败] 找不到发布包 $BUNDLE"; exit 1; }
 
 OLD_IMAGE="$(docker inspect htcs-app --format '{{.Config.Image}}' 2>/dev/null || echo '未知')"
 echo "当前线上镜像：$OLD_IMAGE → 目标：htcs:${VER}"
