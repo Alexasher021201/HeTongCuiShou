@@ -73,32 +73,33 @@ jobs:
             -t "$APP_NAME:$VER" -t "$APP_NAME:latest" .
           docker image inspect "$APP_NAME:$VER" --format '镜像已生成：{{.Id}}'
 
-      - name: 5. 导出镜像（docker save）
+      - name: 5. 导出镜像（docker save 成裸 tar）
         run: |
-          docker save "$APP_NAME:$VER" | gzip -6 > "htcs-$VER.tar.gz"
-          ls -lh "htcs-$VER.tar.gz"
+          docker save -o "htcs-$VER.tar" "$APP_NAME:$VER"
+          ls -lh "htcs-$VER.tar"
 
-      - name: 6. 组装部署包
+      - name: 6. 组装部署包（外层也是裸 tar）
         run: |
           set -e
           rm -rf out && mkdir -p out/sql
-          cp "htcs-$VER.tar.gz" out/
+          cp "htcs-$VER.tar" out/
           cp deploy/deploy.sh deploy/ci-remote-upgrade.sh deploy/docker-compose.yml \
              deploy/Caddyfile deploy/反代配置.txt out/
           cp -a deploy/.env.example out/.env.example
           cp sql/01_schema.sql out/sql/
           cp version.txt out/
-          tar -czf "htcs-$VER-deploy.tar.gz" -C out .
-          sha256sum "htcs-$VER-deploy.tar.gz" > "htcs-$VER-deploy.tar.gz.sha256"
-          cat "htcs-$VER-deploy.tar.gz.sha256"
+          tar -cf "htcs-$VER-deploy.tar" -C out .
+          sha256sum "htcs-$VER-deploy.tar" > "htcs-$VER-deploy.tar.sha256"
+          cat "htcs-$VER-deploy.tar.sha256"
+          tar -tf "htcs-$VER-deploy.tar" | head -20
 
       - name: 7. 上传发布包（运行页可下载）
         uses: actions/upload-artifact@v3
         with:
           name: htcs-${{ env.VER }}
           path: |
-            htcs-${{ env.VER }}-deploy.tar.gz
-            htcs-${{ env.VER }}-deploy.tar.gz.sha256
+            htcs-${{ env.VER }}-deploy.tar
+            htcs-${{ env.VER }}-deploy.tar.sha256
           retention-days: 30
 
       # ── 自动部署（可选）：只在打 v* 标签、且配了 Secret 时才真跑 ──
@@ -132,8 +133,8 @@ jobs:
           echo "→ 上传发布包到 $USER_AT:$TARGET/releases/"
           $SSH "$USER_AT" "sudo -n mkdir -p '$TARGET/releases' '$TARGET/backups'"
           scp -P "$PORT" -i "$HOME/.ssh/deploy_key" -o StrictHostKeyChecking=accept-new \
-            "htcs-$VER-deploy.tar.gz" "$USER_AT:/tmp/"
-          $SSH "$USER_AT" "sudo -n mv -f '/tmp/htcs-$VER-deploy.tar.gz' '$TARGET/releases/'"
+            "htcs-$VER-deploy.tar" "$USER_AT:/tmp/"
+          $SSH "$USER_AT" "sudo -n mv -f '/tmp/htcs-$VER-deploy.tar' '$TARGET/releases/'"
 
           echo "→ 远端升级（解包 → load → 切 tag → 只重启 app → 健康检查）"
           $SSH "$USER_AT" "sudo -n bash -s -- $VER" < deploy/ci-remote-upgrade.sh

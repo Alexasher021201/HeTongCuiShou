@@ -15,7 +15,8 @@ set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/apps/htcs}"
 VER="${1:?用法: sudo bash -s -- <版本号>}"
-BUNDLE="$APP_DIR/releases/htcs-${VER}-deploy.tar.gz"
+BUNDLE="$APP_DIR/releases/htcs-${VER}-deploy.tar"
+[ -f "$BUNDLE" ] || BUNDLE="$APP_DIR/releases/htcs-${VER}-deploy.tar.gz"   # 兼容旧的压缩包
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
 cd "$APP_DIR"
@@ -32,8 +33,10 @@ echo "备份：$APP_DIR/backups/docker-compose.yml.bak-${STAMP}"
 echo "──── 2/6 解包到临时目录（旧包不删，回滚还要用）────"
 STAGE="$APP_DIR/releases/stage-${STAMP}"
 mkdir -p "$STAGE"
-tar -xzf "$BUNDLE" -C "$STAGE"
-mv -f "$STAGE/htcs-${VER}.tar.gz" "$APP_DIR/"
+tar -xf "$BUNDLE" -C "$STAGE"          # -xf 自动识别是否 gzip，裸 tar 与 tar.gz 都吃
+IMG="htcs-${VER}.tar"
+[ -f "$STAGE/$IMG" ] || IMG="htcs-${VER}.tar.gz"
+mv -f "$STAGE/$IMG" "$APP_DIR/"
 # 表结构只在首次初始化时用；已有库不动它，缺了才补
 if [ ! -f "$APP_DIR/sql/01_schema.sql" ] && [ -f "$STAGE/sql/01_schema.sql" ]; then
   mkdir -p "$APP_DIR/sql"
@@ -41,10 +44,10 @@ if [ ! -f "$APP_DIR/sql/01_schema.sql" ] && [ -f "$STAGE/sql/01_schema.sql" ]; t
   echo "补齐 sql/01_schema.sql（新库初始化用）"
 fi
 rm -rf "$STAGE"
-echo "镜像包已就位：$APP_DIR/htcs-${VER}.tar.gz"
+echo "镜像包已就位：$APP_DIR/$IMG"
 
 echo "──── 3/6 载入镜像 ────"
-docker load -i "htcs-${VER}.tar.gz"
+docker load -i "$IMG"
 
 echo "──── 4/6 改 compose 的 image tag（正则替换，不依赖行号）────"
 sed -i -E "s#(image:.*htcs:)[0-9][0-9.]*#\1${VER}#" docker-compose.yml
