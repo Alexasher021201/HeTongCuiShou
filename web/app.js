@@ -5795,9 +5795,24 @@ function nodeAttPatchRow(n) {
   if (!pop || !n) return false;
   const row = pop.querySelector(`.node-item[data-node-row="${(window.CSS && CSS.escape) ? CSS.escape(String(n.node_id)) : n.node_id}"]`);
   if (!row) return false;
+  const html = nodeAttHtml(n);
   const old = row.querySelector(".node-atts");
-  if (old) old.outerHTML = nodeAttHtml(n);
-  else row.insertAdjacentHTML("beforeend", nodeAttHtml(n));
+  if (old) {
+    if (html) old.outerHTML = html;
+    else old.remove();                       // 凭证删光了 → 整块收掉，别留一个空框
+    return true;
+  }
+  if (!html) return true;
+  /* 2026-12-07 用户口径（截图）：上传后先跑到**卡片右下角**冒一下、约 1 秒后才"闪"回左列。
+   * 根因：整页渲染时 `.node-atts` 是「上传PDF文件」那一行之后的兄弟节点（在 .node-col.node-inv 里），
+   * 而这里原来 append 到整个 .node-item 末尾 = 跑到两列容器的下面。
+   * 现在按整页渲染的同一个锚点插入，patch 与随后的 refreshNodePop 位置一致，不会再跳。 */
+  const inv = row.querySelector(".node-col.node-inv");
+  const upBtn = row.querySelector("[data-node-attup]");
+  const upLine = upBtn ? upBtn.closest(".node-line") : null;
+  if (upLine && inv && upLine.parentElement === inv) upLine.insertAdjacentHTML("afterend", html);
+  else if (inv) inv.insertAdjacentHTML("beforeend", html);
+  else row.insertAdjacentHTML("beforeend", html);
   return true;
 }
 /* 删除单个凭证：两段式（点 × → 变「确认」，4 秒内再点才真删）。 */

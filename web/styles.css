@@ -3057,3 +3057,24 @@ tbody tr.tf-empty-row:hover { background: transparent; }
 /* 台账修改「回款金额」在手动登记的合同上不可改（后端 paid_locked 判定，2026-12-04） */
 input.ed-locked { background: #f5f6f9 !important; color: var(--ink-3) !important; cursor: not-allowed; }
 .ed-lock-note { font-size: 11px; line-height: 1.5; color: #9a6a2a; margin-top: 4px; }
+
+/* ============ 节点凭证行（2026-12-07 用户口径「删除按钮设计不合理，有点拥挤」）============
+ * 原来：文件名 + 红框红字的 × 紧挨在一起（gap 才 6px），× 还带边框，视觉又重又挤。
+ * 现在：文件名占满剩余宽度（超长省略），× 收成"幽灵按钮"——平时淡灰、鼠标移上去才变红，
+ * 两段式「确认」时再实心红。行距也放宽一点。 */
+.node-att-row { gap: 10px; padding: 3px 0; }
+.node-att-row a {
+  flex: 1; min-width: 0; display: block;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal;
+}
+.node-att-row .al-att-del {
+  flex: none; min-width: 22px; height: 22px; padding: 0 6px;
+  border: 0; background: transparent; color: var(--ink-3);
+  border-radius: 6px; font-size: 13px; line-height: 1;
+  opacity: .45; transition: opacity .12s, background .12s, color .12s;
+}
+.node-att-row:hover .al-att-del { opacity: .9; }
+.node-att-row .al-att-del:hover { background: #fdecec; color: var(--danger); opacity: 1; }
+.node-att-row .al-att-del.danger-on {
+  background: var(--danger); color: #fff; opacity: 1; font-size: 11px;
+}
