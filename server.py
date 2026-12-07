@@ -45,14 +45,22 @@ import company_requests as CQ                                 # noqa: E402  删�
 import audit_log as AL                                       # noqa: E402  操作日志（2026-11-10）
 from compute import (compute_overdue_interest, disp_contract_no, disp_node_no,
                      rule_from_config, statute_days_remaining)  # noqa: E402
+from pathlib import Path
 
 # 监听地址 / 端口（2026-10-22 上云改造）：
 #   · 本机双击「启动合同管理系统.bat」→ 默认 127.0.0.1:8771（保持原行为，不对外暴露）
 #   · 容器内由 docker-compose 注入 APP_HOST=0.0.0.0 / APP_PORT=8771
 #   ⚠️ 容器里必须绑 0.0.0.0，否则宿主机转发进来的请求进不来。
+def get_version():
+    # parents[1] 表示上一级目录（项目根目录）
+    path = Path(__file__).resolve().parent / "version.txt"
+    return path.read_text(encoding="utf-8").splitlines()[0].strip()
+
+version = get_version()
+
 PORT = int(os.environ.get("APP_PORT") or os.environ.get("PORT") or 8771)
 HOST = os.environ.get("APP_HOST") or "127.0.0.1"
-APP_VERSION = "1.2.210"
+APP_VERSION = version
 # 进程启动时间（2026-11-16，healthz 返回）：用来判断「代码改了但服务没重启」。
 # 实测事故：进程 10:47 启动、server.py 11:39 修改 → 导出仍然是 0 行，
 # 而版本号两边都是 1.2.15，看不出差别。比对「启动时间 vs server.py 的 mtime」即可。
