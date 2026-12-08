@@ -182,7 +182,30 @@ def _compose_detail(match: dict) -> dict:
     pay = api_node_payments({"contract": cid, "ref": ref})
     act = _api_actions({"pool": pool, "contract": cid})
     return {"ok": True, "match": match, "contract": row,
-            "payments": pay, "actions": act}
+            "node_index": _node_index(row), "payments": pay, "actions": act}
+
+
+def _node_index(row: dict | None) -> list[dict]:
+    """给模型一份「干净」的节点索引：**显示编号** + 名称 + 金额。
+
+    台账里 `node_id` 存的是 `001#767-01`（`#合同id` 是内部键，一律不对外露）。
+    模型拿到内部串就会原样念给用户，用户看不懂。这里额外给 `node_no`（`001-01`），
+    写工具也认这种写法。**只加在组合结果的顶层**，不动 `contract` 那一份，
+    所以和台账逐字对账仍然成立。
+    """
+    from compute import disp_node_no
+    out = []
+    for n in (row or {}).get("nodes") or []:
+        n = n or {}
+        nid = str(n.get("node_id") or "")
+        from api.attachments import _attach_names
+        files = _attach_names(n.get("paid_attachment") or "")
+        out.append({"node_no": disp_node_no(nid), "node_id": nid,
+                    "desc": n.get("desc") or "", "amount": n.get("amount") or "",
+                    "paid_amount": n.get("paid_amount") or "",
+                    "due_date": n.get("due_date") or "", "status": n.get("status") or "",
+                    "files": files, "file_count": len(files)})
+    return out
 
 
 @tool(

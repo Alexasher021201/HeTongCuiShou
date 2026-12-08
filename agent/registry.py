@@ -22,21 +22,49 @@ _ORDER: list[str] = []
 
 def tool(*, name: str, title: str, desc: str, schema: dict, scope: str,
          risk: str, route: tuple[str, str], tags: tuple[str, ...] = (),
-         also_routes: tuple[tuple[str, str], ...] = (), composite: bool = False):
+         also_routes: tuple[tuple[str, str], ...] = (), composite: bool = False,
+         precheck=None):
     """注册一个工具。重名直接抛错 —— 重名意味着有一个会永远调不到。"""
     def deco(fn):
         if name in _TOOLS:
             raise ValueError(f"工具重名：{name}")
         if not callable(fn):
             raise TypeError(f"工具 {name} 的 handler 不是可调用对象")
-        _TOOLS[name] = ToolSpec(name=name, title=title, desc=desc, schema=schema,
+        _sch = _with_confirm(schema, risk)      # 不能写回 schema：那会把它变成局部变量
+        _TOOLS[name] = ToolSpec(name=name, title=title, desc=desc, schema=_sch,
                                 scope=scope, risk=risk, route=route,
                                 handler=fn, tags=tuple(tags),
                                 also_routes=tuple(also_routes),
-                                composite=bool(composite))
+                                composite=bool(composite),
+                                precheck=precheck)
         _ORDER.append(name)
         return fn
     return deco
+
+
+def _with_confirm(schema: dict, risk: str) -> dict:
+    """给需要确认的工具自动补一个 `confirm_token` 入参。
+
+    🚨 2026-12-08 真实事故：第一版把票据放在工具**结果**里让模型"带回来再调一次"，
+    却没在入参声明这个字段 —— 于是模型无路可传，只能瞎试几个名字，
+    全被"不认识的参数"挡掉，最后告诉用户"接口没有提供传入确认码的参数"。
+    它说得对，是我的契约漏了。
+
+    放在注册处统一补（而不是每个工具手写一遍），这样以后新增 L2/L3 工具不会漏。
+    """
+    from .contract import RISK_CONFIRM, RISK_IMPORT
+    if risk not in (RISK_CONFIRM, RISK_IMPORT):
+        return schema
+    import copy
+    s = copy.deepcopy(schema or {"type": "object", "properties": {}})
+    s.setdefault("type", "object")
+    props = s.setdefault("properties", {})
+    props["confirm_token"] = {
+        "type": "string", "maxLength": 80,
+        "description": ("确认票据。第一次调用不带它，会返回确认卡和 confirm_token；"
+                        "把卡片内容给用户看、得到明确同意后，把 token 作为参数传回来再调用一次。"
+                        "token 5 分钟有效、只能用一次，参数一变就作废。")}
+    return s
 
 
 def get(name: str) -> ToolSpec | None:
@@ -64,7 +92,7 @@ def load() -> None:
     """导入各域工具模块（触发注册）。幂等：重复调用不会重复注册。"""
     if getattr(load, "_done", False):
         return
-    from .tools import read              # noqa: F401  只读域（B2）
+    from .tools import read, write     # noqa: F401  只读域（B2）/ 写域（B3）
     load._done = True                    # type: ignore[attr-defined]
 
 

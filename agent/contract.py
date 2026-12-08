@@ -62,6 +62,13 @@ class ToolSpec:
     composite: bool = False
     """True = 多接口拼装。对账时按部件比，不按整体比。"""
 
+    precheck: Callable[[dict], str] | None = None
+    """参数的业务级预检，返回错误文案（空串＝通过）。
+
+    在**风险闸之前**执行，所以"字段名写错""填了只读的派生列"这类错误
+    不会先给用户弹一张确认卡、确认完才说不能改 —— 那等于让用户白点一次。
+    只能做纯参数判断（不读库、不写库），否则预检本身就成了业务逻辑。"""
+
     tags: tuple[str, ...] = field(default_factory=tuple)
     """检索标签（mcp / 调试面板按它分组）。不参与任何判定。"""
 

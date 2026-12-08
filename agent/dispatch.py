@@ -22,7 +22,7 @@ import secrets
 import time
 
 import auth
-from . import audit, identity, registry, schema as _schema
+from . import audit, guard, identity, registry, schema as _schema
 from .contract import RISK_IMPORT, RISK_READ, RISK_CONFIRM
 
 _reset_caches = None
@@ -80,10 +80,30 @@ def call(name: str, args: dict | None = None, *, session: dict | None = None,
                 "_agent": {"stage": "scope", "tool": name, "rid": rid,
                            "need": spec.scope}}
 
-    clean, errs = _schema.validate(spec.schema, args or {})
+    # ⚠️ `confirm_token` 是**确认票据**，不是业务参数：
+    # 必须在参数校验与算哈希之前摘出来。留在 args 里会有两个后果 ——
+    # ① 参数哈希与第一次调用不一致 → 票据立刻作废；
+    # ② 预检/handler 看到一个陌生字段。2026-12-08 实测就是这么把模型卡住的。
+    args = dict(args or {})
+    _ct_arg = str(args.pop("confirm_token", "") or "").strip()
+    if _ct_arg and not str(confirm or "").strip():
+        confirm = _ct_arg
+
+    clean, errs = _schema.validate(spec.schema, args)
     if errs:
         return {"ok": False, "error": "；".join(errs),
                 "_agent": {"stage": "args", "tool": name, "rid": rid}}
+
+    # 业务级预检：字段白名单、只读列之类。放在风险闸**之前**，
+    # 免得用户先点一次确认、确认完才被告知"这个字段不能改"。
+    if spec.precheck is not None:
+        try:
+            _perr = str(spec.precheck(clean) or "")
+        except Exception as e:
+            _perr = f"参数预检失败：{type(e).__name__}: {e}"
+        if _perr:
+            return {"ok": False, "error": _perr,
+                    "_agent": {"stage": "precheck", "tool": name, "rid": rid}}
 
     # 幂等：同一个 key + 同一份参数 → 直接回上次的结果（防止模型重试造成重复写入）
     sig = audit.args_hash({"t": name, "a": clean})
@@ -103,13 +123,26 @@ def call(name: str, args: dict | None = None, *, session: dict | None = None,
                 return old_res
             _IDEM.pop(key, None)
 
-    # 风险闸（L2 二次确认 / L3 导入两段式由 guard.py 在 B3 接管；此处 fail closed）
-    if spec.risk in (RISK_CONFIRM, RISK_IMPORT) and not str(confirm or "").strip():
-        return {"ok": False,
-                "error": f"「{spec.title}」属于不可逆操作，需要先出确认卡再执行",
-                "needs_confirmation": True,
-                "_agent": {"stage": "confirm", "tool": name, "rid": rid,
-                           "risk": spec.risk, "args_hash": sig}}
+    # 风险闸（L2 不可逆 / L3 导入）：必须持"确认票据"，票据由 guard 签发与核销
+    if spec.risk in (RISK_CONFIRM, RISK_IMPORT):
+        _ct = str(confirm or "").strip()
+        if not _ct:
+            tick = guard.issue(spec.name, sig, sess, title=spec.title)
+            return {"ok": False,
+                    "error": (f"「{spec.title}」属于不可逆操作，**尚未执行**。"
+                              f"请把这次要改的内容原样告诉用户，得到明确同意后，"
+                              f"把 confirm_token 作为本工具的一个参数（和 contract_id 并列）"
+                              f"再调用一次；{tick['expires_in']} 秒内有效。"),
+                    "needs_confirmation": True,
+                    "confirm_token": tick["token"],
+                    "expires_in": tick["expires_in"],
+                    "_agent": {"stage": "confirm", "tool": name, "rid": rid,
+                               "risk": spec.risk, "args_hash": sig}}
+        _okc, _why = guard.consume(_ct, spec.name, sig, sess)
+        if not _okc:
+            return {"ok": False, "error": _why,
+                    "_agent": {"stage": "confirm", "tool": name, "rid": rid,
+                               "risk": spec.risk, "args_hash": sig}}
 
     _prev = auth.get_request_user()
     auth.set_request_user(sess)
