@@ -46,6 +46,47 @@ def _new_raw() -> str:
     return PREFIX + secrets.token_urlsafe(32)
 
 
+_ENSURED = False
+
+
+def _ddl() -> str:
+    """从 `sql/01_schema.sql` 里取 `agent_token` 那段建表语句。
+
+    **不在这里另写一份 DDL** —— 表结构只允许一个源（这个项目在版本号/编号上各踩过一次）。
+    取法：定位 `CREATE TABLE IF NOT EXISTS agent_token`，截到下一个分号。
+    """
+    from api_base import ROOT
+    p = ROOT / "sql" / "01_schema.sql"
+    s = p.read_text(encoding="utf-8")
+    i = s.find("CREATE TABLE IF NOT EXISTS agent_token")
+    if i < 0:
+        raise RuntimeError("sql/01_schema.sql 里找不到 agent_token 的建表语句")
+    j = s.find(";", i)
+    if j < 0:
+        raise RuntimeError("agent_token 建表语句没有结尾分号")
+    # 把紧贴在语句上方的注释一起带上无害，但保持干净：只取语句本身
+    return s[i:j + 1]
+
+
+def ensure_table() -> tuple[bool, str]:
+    """确保 `agent_token` 表存在（幂等，进程内只做一次）。
+
+    2026-12-08 云上真实事故：老库升级后没有这张表 → `issue` 报
+    `Table 'htcs.agent_token' doesn't exist`，而发版流程只换镜像不动表。
+    这条路径让"老库 + 新镜像"自己补齐，不用每次都记得手工跑迁移。
+    失败不抛异常（返回原因），由调用方决定怎么提示。
+    """
+    global _ENSURED
+    if _ENSURED:
+        return True, ""
+    try:
+        repo_db.db.run(_ddl())
+        _ENSURED = True
+        return True, ""
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+
+
 def create(user_id: str, label: str = "", ttl_days: int = DEFAULT_TTL_DAYS) -> dict:
     """签发一枚令牌。返回值里的 `token` 是**明文，只此一次**。
 
@@ -54,6 +95,10 @@ def create(user_id: str, label: str = "", ttl_days: int = DEFAULT_TTL_DAYS) -> d
     uid = str(user_id or "").strip()
     if not uid:
         return {"ok": False, "error": "缺少 user_id"}
+    _okt, _why = ensure_table()
+    if not _okt:
+        return {"ok": False, "error": f"缺 agent_token 表且自动建表失败（{_why}）。"
+                                      f"可手工执行：python tools/agent_dbinit.py"}
     raw = _new_raw()
     tid = secrets.token_hex(8)
     try:
@@ -130,6 +175,8 @@ def resolve_ex(raw: str) -> tuple[dict | None, str]:
         return None, "没有提供令牌"
     if not raw.startswith(PREFIX):
         return None, f"格式不对（应以 {PREFIX} 开头）"
+    # 老库可能还没有这张表：先补（进程内只做一次），否则会把"缺表"错报成令牌问题
+    ensure_table()
     try:
         rows = repo_db.db.rows(
             "SELECT id, user_id, revoked_at FROM agent_token WHERE token_hash=%s",

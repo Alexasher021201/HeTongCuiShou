@@ -1220,6 +1220,14 @@ def main() -> int:
     # 而不是打个警告让它带着错误的口子跑起来。
     try:
         _agent_registry.load()
+        # 老库升级：agent_token 表可能是后加的（2026-12-08 云上真实事故：
+        # 发版只换镜像不动表 → `issue` 报 Table doesn't exist）。这里幂等补一次。
+        try:
+            import agent_tokens as _at
+            _tok_ok, _tok_why = _at.ensure_table()
+            print("  ✓ 智能体令牌表就绪" if _tok_ok else f"  ⚠ 智能体令牌表不可用：{_tok_why}")
+        except Exception as _e:
+            print(f"  ⚠ 智能体令牌表检查跳过：{type(_e).__name__}: {_e}")
         _agent_errs = _agent_registry.validate(
             ROUTES_POST, ROUTES_GET,
             readonly_allow=RO_READONLY_ALLOW,
