@@ -40,6 +40,11 @@ import config_loader                                   # noqa: E402
 import repo                                            # noqa: E402  台账唯一数据入口（2026-10-23）
 import auth                                            # noqa: E402  登录会话（2026-10-23）
 import users as U                                      # noqa: E402  用户与权限分配（2026-10-23）
+import agent_tokens                                    # noqa: E402  智能体令牌（2026-12-07）
+from agent import dispatch as _agent_dispatch          # noqa: E402  智能体唯一执行入口
+from agent import registry as _agent_registry           # noqa: E402  工具注册表（启动自检）
+from agent.adapters.http import (api_agent_chat, api_agent_mcp,     # noqa: E402
+                                 api_agent_status, api_agent_tool, api_agent_tools)
 import notices as N
 import company_requests as CQ                                 # noqa: E402  删企业申请（2026-11-10）
 import audit_log as AL                                       # noqa: E402  操作日志（2026-11-10）
@@ -479,6 +484,20 @@ def _scope_of(path: str, method: str = "GET"):
     return item[0]
 
 
+def _reset_request_caches() -> None:
+    """清「按身份缓存」的两份派生结果。**唯一出口**（请求开始与智能体每次调用都走它）。
+
+    为什么必须清：`_vis_cache` 的键里带 role+zones+company，理论上不会串；
+    但 `_alerts_cache` 的键**只是 scope** —— 两个不同的人用同一 scope 就会互相看到告警（真实越权）。
+    智能体是同一线程里连续换身份执行工具，比浏览器多一个串身份的机会，所以调前调后都清。
+    """
+    try:
+        _vis_cache.v = None
+        _alerts_cache.v = None
+    except Exception:
+        pass
+
+
 def _scope_shadow_log(path: str, role: str, scope: str) -> None:
     """只记「本该拒绝但放行了」的请求，正常请求不写 —— 日志量应当接近 0。"""
     try:
@@ -528,6 +547,14 @@ ROUTES_POST = {
     "/api/draft_save": (SCOPE_WRITE, lambda b: api_draft_save(b)),
     "/api/draft_delete": (SCOPE_WRITE, lambda b: api_draft_delete(b)),
     "/api/chat": (SCOPE_LOGIN, lambda b: api_chat(b)),
+    # 智能体唯一执行入口（2026-12-07）：身份 / 作用域 / 参数 / 风险 / 审计都在
+    # agent/dispatch.py 里按固定顺序判，这里只做协议转换，不夹带任何权限判断。
+    "/api/agent/tool": (SCOPE_LOGIN, lambda b: api_agent_tool(b)),
+    # 编排器入口（2026-12-07 B2）：plan→execute→观测→replan。
+    # 每步工具调用仍走 dispatch，权限/审计与 /api/agent/tool 完全同源。
+    "/api/agent/chat": (SCOPE_LOGIN, lambda b: api_agent_chat(b)),
+    # MCP over HTTP（stateless）：收一段 JSON-RPC 回一段，与 stdio 同一 handle()。
+    "/api/agent/mcp": (SCOPE_LOGIN, lambda b: api_agent_mcp(b)),
     "/api/settings": (SCOPE_SUPER, lambda b: {"ok": True, "config": _masked(save_cfg(b))}),
     "/api/app": (SCOPE_WRITE, lambda b: {"ok": True, "app": save_app(b, repo.current_session().user_id)}),
     "/api/app_company_del": (SCOPE_WRITE, lambda b: {"ok": True, "app": del_company(
@@ -586,6 +613,10 @@ ROUTES_GET = {
     "/api/kb_search": (SCOPE_LOGIN, lambda q: api_kb_search(q.get("q", ""),
                                                             int(q.get("top", 4) or 4))),
     "/api/kb_status": (SCOPE_LOGIN, lambda q: api_kb_status()),
+    # 智能体工具清单（按当前身份裁剪：只读身份看不到写工具）
+    "/api/agent/tools": (SCOPE_LOGIN, lambda q: api_agent_tools()),
+    # 通道状态（走原生工具调用还是 JSON 信封、为什么降级）。排查"只会聊天不查数据"用。
+    "/api/agent/status": (SCOPE_LOGIN, lambda q: api_agent_status()),
     "/api/settings": (SCOPE_SUPER, lambda q: {"config": _masked(load_cfg())}),
     "/api/app": (SCOPE_LOGIN, lambda q: {"ok": True, "app": app_of(repo.current_session().user_id)}),
     "/api/actions": (SCOPE_LOGIN, lambda q: _api_actions(q)),
@@ -783,15 +814,24 @@ class Handler(BaseHTTPRequestHandler):
     ENT_ADMIN_PATHS = ("/api/users", "/api/users_save", "/api/users_delete")
 
     def _auth_boot(self) -> dict | None:
-        """解析 Cookie → 校验会话 → 写入请求上下文（repo 靠它判断"你是谁"）。"""
+        """解析身份 → 写入请求上下文（repo 靠它判断"你是谁"）。
+
+        两个入口，**同一份会话结构**（都由 `auth._session_of` 构造）：
+          ① Cookie `htcs_sid` —— 人在浏览器里；
+          ② `X-HTCS-Agent-Token` —— 智能体（2026-12-07）。
+        两者只在这里分叉一次，往下 `_gate` / `_visible_cids` / 所有 api.* 完全不知道
+        对方是谁来的 —— 这是「智能体改 = 界面改」能成立的前提。
+        ⚠️ 先试 Cookie 再试令牌：浏览器用户在设置页拿着自己的令牌做自测时，
+           应该以"当前登录的人"为准，而不是被令牌里的身份顶掉。
+        """
         self._t_req = time.perf_counter()      # 请求计时起点（_send 里算耗时，2026-12-02）
-        try:
-            _vis_cache.v = None          # 每个请求重算可见集合（防串身份/防陈旧）
-            _alerts_cache.v = None       # 告警同理：跨请求复用会把 A 的告警给 B（越权）
-        except Exception:
-            pass
+        _reset_request_caches()                # 每个请求重算可见集合（防串身份/防陈旧）
         tok = auth.parse_cookie(self.headers.get("Cookie", "")).get(auth.COOKIE_NAME, "")
         info = auth.refresh_role(tok) if tok else None
+        if not info:
+            _at = str(self.headers.get("X-HTCS-Agent-Token") or "").strip()
+            if _at:
+                info = auth.resolve_agent(_at)
         auth.set_request_user(info)
         return info
 
@@ -1173,6 +1213,27 @@ def main() -> int:
             _ensure_default_pools(str(_co.get("id") or ""))
     except Exception:
         pass
+    # ── 智能体工具自检（2026-12-07）────────────────────────────────────────
+    # 工具是路由表的**翻译**，不是副本。接口改名 / scope 从 login 调成 write /
+    # 路径拼错一个字母，界面照常用，智能体却会安静地调错口子。
+    # 所以这里对着真实路由表逐条核：核不过就**拒绝启动**（fail closed），
+    # 而不是打个警告让它带着错误的口子跑起来。
+    try:
+        _agent_registry.load()
+        _agent_errs = _agent_registry.validate(
+            ROUTES_POST, ROUTES_GET,
+            readonly_allow=RO_READONLY_ALLOW,
+            login_scope=SCOPE_LOGIN,
+            write_scopes=(SCOPE_WRITE, SCOPE_MANAGE, SCOPE_SUPER))
+        if _agent_errs:
+            for _e in _agent_errs:
+                print("  ✗ " + _e)
+            print("智能体工具与接口声明不一致，已停止启动（改工具或改路由表后再启）")
+            return 3
+        _agent_dispatch.install(scope_rules=_SCOPE_RULES, reset_caches=_reset_request_caches)
+        print(f"  ✓ 智能体工具 {len(_agent_registry.names())} 个，与路由表一致")
+    except Exception as _e:
+        print(f"  ⚠ 智能体自检未执行：{type(_e).__name__}: {_e}")
     srv = AppServer((HOST, PORT), Handler)
     srv.daemon_threads = True
 

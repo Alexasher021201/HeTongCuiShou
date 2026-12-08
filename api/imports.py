@@ -740,7 +740,10 @@ _IMPORT_FIELDS: dict[str, list[tuple[str, str]]] = {
         ("province", "省"),
         ("city", "市"),
         ("district", "区"),
-        ("zone", "所属片区"),
+        # 2026-12-08 用户口径：「区」和「所属片区」是同一件事（一对一），片区并入区。
+        # 这里让 zone 也取「区」列 —— 导入后 zone 恒等于 district，权限按 zone 过滤即等于按区。
+        # 源表若只有「所属片区」没有「区」，导入体检会提示缺列，不会再静默写歪。
+        ("zone", "区"),
     ],
     "receivables": [
         ("node_id", "节点编号"),

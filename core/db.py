@@ -91,8 +91,44 @@ def cfg() -> dict:
     }
 
 
+def _import_pymysql():
+    """导入 pymysql；用户级安装（`pip install --user`）在极简环境下要手动补路径。
+
+    2026-12-08 实测：宿主（WorkBuddy）拉起 MCP 子进程时给的环境变量可能不含
+    USERPROFILE / APPDATA，Python 于是**不加载用户级 site-packages**，
+    `import pymysql` 直接 ModuleNotFoundError —— 表象是"令牌无效 / MCP 起不来"，
+    而同一个解释器在终端里跑得好好的。这里按 APPDATA / HOME 反推几个候选补上。
+
+    只在**第一次**导入失败时才做这些事，正常机器零开销。
+    """
+    try:
+        import pymysql  # noqa: F401
+        return pymysql
+    except ModuleNotFoundError:
+        pass
+    import site
+    import sys as _sys
+    cands: list[str] = []
+    try:
+        cands.append(site.getusersitepackages())
+    except Exception:
+        pass
+    for base in (os.environ.get("APPDATA"), os.environ.get("HOME"),
+                 os.environ.get("USERPROFILE")):
+        if not base:
+            continue
+        ver = f"Python{_sys.version_info[0]}{_sys.version_info[1]}"
+        cands += [os.path.join(base, "Python", ver, "site-packages"),
+                  os.path.join(base, "AppData", "Roaming", "Python", ver, "site-packages")]
+    for p in cands:
+        if p and os.path.isdir(p) and p not in _sys.path:
+            _sys.path.append(p)
+    import pymysql  # noqa: F401  再试一次；还失败就让异常照常抛出去
+    return pymysql
+
+
 def _connect():
-    import pymysql
+    pymysql = _import_pymysql()
     c = cfg()
     c["cursorclass"] = pymysql.cursors.DictCursor
     return pymysql.connect(**c)

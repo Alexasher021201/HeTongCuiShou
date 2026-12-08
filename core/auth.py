@@ -70,6 +70,25 @@ def _cleanup() -> None:
         _sessions.pop(k, None)
 
 
+def _session_of(user: dict, expires: float) -> dict:
+    """用户记录 → 会话 info。**唯一构造出口**。
+
+    登录（`login`）、续期（`refresh_role`）、智能体令牌（`agent_tokens.resolve`）
+    三处都必须走这里 —— 原来的问题是 login 和 refresh_role 各写了一份同形 dict，
+    真要加字段（比如将来带部门）必然漏一处。结构一漂移，`/api/me`、
+    `_visible_cids` 的缓存键、审计里的 role 就会各自看到不同的"我"。
+
+    ⚠️ 键顺序不能动：`/api/me` 直接把它当 JSON 返回，顺序变了黄金快照就对不上。
+    """
+    return {"user_id": user.get("user_id", ""), "name": user.get("name", ""),
+            "role": user.get("role", U.ROLE_CLERK),
+            "zones": list(U.zones_of(user)),
+            "owner_key": U.owner_key_of(user),
+            # 多企业隔离：会话里带上企业归属，后续所有查询按它过滤
+            "company_id": str(user.get("company_id") or ""),
+            "expires": expires}
+
+
 def login(account: str, password: str, ledger_dir=None) -> LoginResult:
     acct = str(account or "").strip()
     if not acct or not password:
@@ -85,13 +104,7 @@ def login(account: str, password: str, ledger_dir=None) -> LoginResult:
         return LoginResult(False, error="所属企业已停用，请联系超级管理员")
 
     token = secrets.token_urlsafe(32)
-    info = {"user_id": user.get("user_id", ""), "name": user.get("name", ""),
-            "role": user.get("role", U.ROLE_CLERK),
-            "zones": list(U.zones_of(user)),
-            "owner_key": U.owner_key_of(user),
-            # 多企业隔离：会话里带上企业归属，后续所有查询按它过滤
-            "company_id": str(user.get("company_id") or ""),
-            "expires": _now() + SESSION_TTL}
+    info = _session_of(user, _now() + SESSION_TTL)
     with _lock:
         _cleanup()
         _sessions[token] = info
@@ -137,16 +150,42 @@ def refresh_role(token: str, ledger_dir=None) -> dict | None:
     if _company_disabled(user.get("company_id")):
         logout(token)                       # 企业被停用 → 在线会话立刻失效
         return None
-    fresh = {"user_id": user.get("user_id", ""), "name": user.get("name", ""),
-             "role": user.get("role", U.ROLE_CLERK),
-             "zones": list(U.zones_of(user)),
-             "owner_key": U.owner_key_of(user),
-             "company_id": str(user.get("company_id") or ""),
-             "expires": info.get("expires", _now() + SESSION_TTL)}
+    fresh = _session_of(user, info.get("expires", _now() + SESSION_TTL))
     with _lock:
         if token in _sessions:
             _sessions[token] = fresh
     return fresh
+
+
+def resolve_agent(raw: str) -> dict | None:
+    """智能体令牌 → 会话 info（2026-12-07）。**第二道门，与 Cookie 门同构。**
+
+    为什么放在这里而不是 server.py：身份解析是全系统唯一的"你是谁"入口，
+    分成两处早晚会漂移（一处带 company_id、一处不带，就是跨企业越权）。
+    这里只做转发，判据全在 `agent_tokens.resolve`（哈希 / 撤销 / 账号活着 / 企业没停用）。
+
+    ⚠️ 令牌**不进** `_sessions` 内存表：令牌是长期的，内存会话是 12 小时的，
+       混在一起会让「重启后令牌还能用」这件事变得不可解释。
+       每次调用都现读 users 表，所以权限改动立刻生效。
+    """
+    try:
+        import agent_tokens
+        return agent_tokens.resolve(raw)
+    except Exception:
+        return None
+
+
+def resolve_agent_ex(raw: str) -> tuple[dict | None, str]:
+    """同 `resolve_agent`，但带失败原因（给 MCP 启动诊断用）。
+
+    鉴权主链路用不带原因的版本（不向调用方泄漏"这枚令牌存在与否"）；
+    本地启动的 MCP server 需要原因，否则"令牌无效"会把数据库故障也盖进去。
+    """
+    try:
+        import agent_tokens
+        return agent_tokens.resolve_ex(raw)
+    except Exception as e:
+        return None, f"鉴权模块异常（{type(e).__name__}: {e}）"
 
 
 # ---------------------------------------------------------------- Cookie

@@ -1632,6 +1632,9 @@ const COL = {
   inv_n:     {label: "开票笔数", kind: "list", key: "invoice_count"},
   progress:  {label: "项目现实进度", kind: "list", key: "progress",
               html: (c) => progTag(c)},
+  /* 2026-12-08 用户口径：「区」和「所属片区」是一回事，只留「区」。
+   * 工作台用 dist（读 district），zone 那条保留给台账列匹配用（已在 LG_HIDDEN_SRC 隐藏）。 */
+  dist:      {label: "区", short: "区", kind: "list", key: "district"},
   zone:      {label: "所属片区", short: "片区", kind: "list", key: "zone"},
   /* —— 系统算出来的列 —— */
   ovd: {
@@ -3981,7 +3984,8 @@ if (document.readyState === "loading") {
  * 想加/减一列：改 WB_VIEW 一行；想改这列的类型或金额格式：改列字典一处，三页同时生效。 */
 /* 2026-12-01 用户口径：**首页不显示「序号」列**（源表行号，对客户没必要）。
  * 「手」标原本挂在这一列，改挂到「合同编号」后面，否则手动登记的合同就没有标记了。 */
-const WB_VIEW = ["cid", "name", "owner", "progress", "ovd", "unpaid", "statute", "zone"];
+// 2026-12-08：最后一列由「片区」(zone) 改为「区」(district) —— 片区已并入区，一对一。
+const WB_VIEW = ["cid", "name", "owner", "progress", "ovd", "unpaid", "statute", "dist"];
 const WB_COLS = WB_VIEW.map((id) => colHeader(id, "wb"));
 /* 只有「包一层可点的 span」这件事是工作台独有的，其余一律同字典 */
 const WB_DECOR = {
@@ -4010,7 +4014,9 @@ const F_WB = tfRegister("wb", {
   pageSize: 10, pager: "#wbc-pager",
   lockW: true, resizable: true,
   colMax: { "项目名称": 244, "业主": 150 },
-  colMin: { "合同编号": 118, "项目名称": 200, "业主": 130, "逾期": 232, "未付（元）": 168, "时效剩余": 100 },
+  // 2026-12-08：「区」列原按自然宽分配只剩 66px，「龙岗区」被截成「龙岗…」→ 给个下限。
+  colMin: { "合同编号": 118, "项目名称": 200, "业主": 130, "逾期": 232, "未付（元）": 168,
+            "时效剩余": 100, "区": 82 },
 });
 
 /* 2026-11-30：首页「片区」列对齐那一整套（`ZONE_MAP` / `wbNname` / `loadZoneMap` /
@@ -4176,7 +4182,11 @@ const COL_PREF_KEY = "htcc_col_pref_v3";
 /* 台账永不显示的源表列（2026-11-30 用户口径）：
  * 「序号」只是源表里用来定位的行号，表里看不到、列设置里也没有；
  * 需要恢复时把这个数组清空即可（数据没删，只是不展示）。 */
-const LG_HIDDEN_SRC = ["序号"];
+/* 2026-12-08 用户口径：「区」和「所属片区」是同一件事（一对一），只保留「区」。
+ * 数据层已把 zone 对齐成 district（本部 13 条除外），所以这里把「所属片区」列
+ * **默认不显示**：老用户 localStorage 里存过这一列也会被 colPrefLabels 过滤掉。
+ * 后端 zone 字段仍保留（权限按它过滤），只是界面上不再出现第二列。 */
+const LG_HIDDEN_SRC = ["序号", "所属片区"];
 /* 列设置里一列都没勾时的空表提示（2026-12-01 用户口径：真的清空后要提示去勾选）。
  * 注意与「池里没数据」区分开 —— 那句是 emptyText，这句是 _emptyTextOverride。 */
 const LG_NO_COLS_TIP = "请点上方「列设置」勾选要显示的列 —— 当前一列都没选，所以什么都没显示";
@@ -4193,7 +4203,8 @@ function colPrefAll() {
 let COL_PANEL_POOL = "";                 // 面板当前在给哪个池设置
 function colPrefPool() { return COL_PANEL_POOL || LG_CUR_POOL || "ledger"; }
 /* 默认显示哪几列（2026-11-30 用户口径，覆盖 2026-11-19 的「8 列」版本）：
- *   档案编号 / 项目名称 / 业主 / 片区 / 合同额 / 实际合同额 / 回款金额
+ *   档案编号 / 项目名称 / 业主 / 区 / 合同额 / 实际合同额 / 回款金额
+ *   （2026-12-08：「所属片区」已并入「区」，见 LG_HIDDEN_SRC 注释）
  *   ——「开票节点」「逾期状态」是系统列，永远拼在最后，不在这里。
  * 用关键词匹配，表头改名也不容易失配。
  * ⚠️ 「实际合同额」必须排在「合同额」前面 —— 否则关键词「合同额」会先命中长表头。
@@ -4201,7 +4212,7 @@ function colPrefPool() { return COL_PANEL_POOL || LG_CUR_POOL || "ledger"; }
 function colPrefDefaultLabels(pool) {
   const cols = lgSrcColsOf(pool || colPrefPool());
   const want = [
-    ["档案编号"], ["项目名称"], ["业主"], ["所属片区"],
+    ["档案编号"], ["项目名称"], ["业主"], ["区"],
     ["实际合同额"], ["合同额"], ["回款金额", "已回款"],
   ];
   const picked = [];
@@ -7790,7 +7801,9 @@ async function edLoadFields(cid, keepPool) {
     const all = Array.isArray(d.all_fields) ? d.all_fields : null;
     if (all) {
       ED_ALL = all;
-      ED_EDIT_SPECS = all.filter(f => f.editable && !(f.key in ED_READONLY));
+      // 2026-12-08：「所属片区」栏不再露出（片区已并入「区」，zone 值＝区值）。
+      // 留着它会让用户看到两栏一模一样的内容，改哪个都糊涂。
+      ED_EDIT_SPECS = all.filter(f => f.editable && !(f.key in ED_READONLY) && f.key !== "zone");
       // 可编辑栏的标签：全量表头给的是**源表头原文**（用户从那张表来），
       // 覆盖服务端的标准中文名，避免同一个键在两卡显示成两个名字。
       // 同时把全量表头带的当前值写进 ED_VALUES —— 保证 18 栏都有「改动基准」。

@@ -508,13 +508,24 @@ def _ds_post(payload: dict, key: str, endpoint: str, base: str) -> dict:
 
 
 def _ds_read(data: dict) -> dict:
-    """从响应里取正文/思考/结束原因。"""
+    """从响应里取正文/思考/结束原因/工具调用。
+
+    `tool_calls` 是 2026-12-07 加给智能体的：网关支持 OpenAI function calling 时，
+    模型不写正文、只回 tool_calls。**老调用方不受影响**（拿到的多一个空列表）。
+    """
     usage = data.get("usage") or {}
     choice = (data.get("choices") or [{}])[0]
     msg = choice.get("message", {}) or {}
     content = THINK_RE.sub("", (msg.get("content") or "")).strip()
     content = _strip_tool_leak(content)      # 截掉模型自编的 bash/DSML 工具调用标签
+    calls: list[dict] = []
+    for c in (msg.get("tool_calls") or []):
+        fn = c.get("function") or {}
+        calls.append({"id": str(c.get("id") or ""),
+                      "name": str(fn.get("name") or ""),
+                      "args": fn.get("arguments") or "{}"})
     return {"content": content,
+            "tool_calls": calls,
             "reasoning": msg.get("reasoning_content") or "",
             "finish": choice.get("finish_reason") or "",
             "tokens_in": usage.get("prompt_tokens", 0),
@@ -524,7 +535,8 @@ def _ds_read(data: dict) -> dict:
 
 def ds_chat(messages: list[dict], *, long_output: bool = True,
             max_tokens: int | None = None, probe: bool = False,
-            think: bool | None = None) -> dict:
+            think: bool | None = None,
+            tools: list | None = None, tool_choice: str | None = None) -> dict:
     """云端模型调用（OpenAI 兼容协议）。
 
     base_url 兼容 DeepSeek 官方（https://api.deepseek.com）与腾讯云 TokenHub
@@ -561,6 +573,11 @@ def ds_chat(messages: list[dict], *, long_output: bool = True,
                "max_tokens": budget}
     if not think:
         payload["thinking"] = {"type": "disabled"}
+    # 工具调用（2026-12-07）：只有调用方显式给 tools 才带这两个键，
+    # 于是老的问答链路发出去的请求体**逐字节不变**。
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = tool_choice or "auto"
 
     t0 = time.time()
     got = _ds_post(payload, key, endpoint, base)
@@ -569,7 +586,8 @@ def ds_chat(messages: list[dict], *, long_output: bool = True,
     res = _ds_read(got["data"])
 
     # —— 兜底重试：空正文且被截断 → 强制关思考 + 加倍预算，只重试一次 ——
-    if not res["content"] and not probe and res["finish"] == "length":
+    # 有工具调用时正文本来就是空的（finish=tool_calls），不能触发重试。
+    if not res["content"] and not probe and res["finish"] == "length" and not res.get("tool_calls"):
         retry = dict(payload)
         retry["thinking"] = {"type": "disabled"}
         retry["max_tokens"] = min(max(budget * 2, 8192), 16384)
@@ -585,7 +603,7 @@ def ds_chat(messages: list[dict], *, long_output: bool = True,
                 res2["truncated"] = res2["finish"] == "length"
                 return res2
 
-    if not res["content"] and not probe:
+    if not res["content"] and not probe and not res.get("tool_calls"):
         detail = (res["reasoning"] or "")[:80]
         if res["finish"] == "length":
             return {"ok": False, "tokens_in": res["tokens_in"], "tokens_out": res["tokens_out"],
@@ -601,11 +619,15 @@ def ds_chat(messages: list[dict], *, long_output: bool = True,
                 "error": "模型返回了空内容（可能被网关拦截或超时）。请再试一次。"}
 
     out = {"ok": True, "content": res["content"],
+           "tool_calls": res.get("tool_calls") or [],
            "latency_ms": int((time.time() - t0) * 1000),
            "tokens_in": res["tokens_in"],
            "tokens_out": res["tokens_out"],
            "truncated": res["finish"] == "length",
            "provider": "deepseek_cloud"}
+    if res.get("tool_calls"):
+        # 只回工具调用、没有正文，是正常形态（智能体链路），不算"空内容"
+        out["truncated"] = False
     if probe and not res["content"]:
         out["note"] = "通道可达；正文为空（推理模型思维链占满探活预算），不影响实际起草"
     if probe:
@@ -631,7 +653,8 @@ def ds_ping() -> dict:
     return r
 
 
-def wb_chat(messages: list[dict], *, max_tokens: int | None = None, probe: bool = False) -> dict:
+def wb_chat(messages: list[dict], *, max_tokens: int | None = None, probe: bool = False,
+            tools: list | None = None, tool_choice: str | None = None) -> dict:
     """WorkBuddy 平台自定义连接器：OpenAI 兼容 chat 协议适配（设计 v2 §4.7 CHAT_PLATFORM）。
 
     连接器三要素全部来自设置页（runtime/config.json → cfg["workbuddy"]）：
@@ -662,6 +685,11 @@ def wb_chat(messages: list[dict], *, max_tokens: int | None = None, probe: bool 
         payload["model"] = wb["model"]
     if max_tokens:
         payload["max_tokens"] = int(max_tokens)
+    # 工具调用（2026-12-07）：连接器若不认这两个键，会在响应里回正文而不是 tool_calls，
+    # 由 agent/channel.py 的探测逻辑自动降级为 JSON 信封 —— 这里不 try/except 猜测。
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = tool_choice or "auto"
     req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
                                  headers=headers, method="POST")
     t0 = time.time()
@@ -683,15 +711,23 @@ def wb_chat(messages: list[dict], *, max_tokens: int | None = None, probe: bool 
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     # 响应体兼容 OpenAI choices 结构；同时容错 {content: ...} / {reply: ...} 简式
     content = ""
+    calls: list[dict] = []
     try:
-        content = THINK_RE.sub("", (data.get("choices") or [{}])[0]
-                               .get("message", {}).get("content", "")).strip()
+        _msg = (data.get("choices") or [{}])[0].get("message", {}) or {}
+        content = THINK_RE.sub("", (_msg.get("content") or "")).strip()
+        for c in (_msg.get("tool_calls") or []):
+            fn = c.get("function") or {}
+            calls.append({"id": str(c.get("id") or ""),
+                          "name": str(fn.get("name") or ""),
+                          "args": fn.get("arguments") or "{}"})
     except Exception as e:
         ACL.exc("wb_chat", e)
-    if not content:
+    if not content and not calls:
         content = str(data.get("content") or data.get("reply") or "").strip()
-    content = _strip_tool_leak(content)      # 同上，WorkBuddy 通道也要兜底
-    out = {"ok": True, "content": content,
+    # 有工具调用时不裁正文：正文此时是模型附带的说明，硬裁会把说明连带吞掉
+    if not calls:
+        content = _strip_tool_leak(content)      # 同上，WorkBuddy 通道也要兜底
+    out = {"ok": True, "content": content, "tool_calls": calls,
            "latency_ms": int((time.time() - t0) * 1000),
            "tokens_in": (data.get("usage") or {}).get("prompt_tokens", 0),
            "tokens_out": (data.get("usage") or {}).get("completion_tokens", 0),

@@ -327,3 +327,22 @@ CREATE TABLE IF NOT EXISTS audit_event (
   KEY idx_ae_user (user_id),
   KEY idx_ae_action (action)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- ---------------------------------------------------------------- 智能体令牌（2026-12-07）
+-- 为什么单独一张表：Cookie 会话活在进程内存里、12 小时过期、重启即失，那是给人用浏览器的。
+-- 智能体是「长期在线的第二张脸」—— 用户把它配进 WorkBuddy / 外部系统，下次开口可能是一周后。
+-- 所以令牌必须落库、可撤销、能审计。
+-- 库里只存 sha256(明文)，明文只在生成时返回一次。解析出来的会话结构与 Cookie 会话**完全相同**，
+-- 下游 _visible_cids / _scope_of / 所有 api.* 一行都不用改（见 core/agent_tokens.py）。
+CREATE TABLE IF NOT EXISTS agent_token (
+  id           VARCHAR(32)  PRIMARY KEY,
+  user_id      VARCHAR(32)  NOT NULL COMMENT '归属账号（= agent 执行写操作时的身份）',
+  label        VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '用途备注（设备/系统名）',
+  token_hash   CHAR(64)     NOT NULL COMMENT 'sha256(明文)；明文不可恢复',
+  scopes       VARCHAR(128) DEFAULT NULL COMMENT '预留：限制该令牌可用的工具域，空=不限',
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_used_at DATETIME     DEFAULT NULL COMMENT '最后一次使用（节流写，5 分钟一次）',
+  revoked_at   DATETIME     DEFAULT NULL COMMENT '撤销时间；非空即失效',
+  UNIQUE KEY uk_agent_token_hash (token_hash),
+  KEY idx_agent_token_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
