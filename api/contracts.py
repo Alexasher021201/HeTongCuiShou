@@ -778,7 +778,18 @@ def api_add_contract(data: dict) -> dict:
     _z = L.normalize_zone(str(data.get("zone", "") or ""))
     if len(_z) > 32:
         return {"ok": False, "error": f"所属片区名太长（{len(_z)} 字），最多 32 字"}
-    data = dict(data); data["zone"] = _z
+    # 2026-12-09 用户口径：「区」和「所属片区」是一件事，登记卡不再开放片区栏。
+    # 这里做**后端归一**：没给片区、但给了区 → 片区=区（权限按 zone 过滤，必须补上，
+    # 否则新登记的合同片区为空，片区经理根本看不到）。给了片区就尊重原值。
+    data = dict(data)
+    _dist = str(data.get("district", "") or "").strip()
+    if not _z and _dist:
+        _z = L.normalize_zone(_dist)
+    # 反向也补：只给了片区、没给区 → 区＝片区。否则智能体建的合同在台账「区」列上是空的，
+    # 用户会以为登记漏了（2026-12-09 实测：用户就是这么以为的）。
+    if _z and not _dist:
+        data["district"] = _z
+    data["zone"] = _z
     # 2026-12-04 用户口径：登记时只填了「实际合同额」、没填「合同额（元）」，
     # 台账「合同额（元）」列就一直显示 "/"（那是源表原值 amount_orig，不会跟着实际合同额走）。
     # 这里留空时用实际合同额补上：只影响这一列的显示/排序，**不动任何业务口径**
@@ -1654,3 +1665,103 @@ def api_add_pool_contract(data: dict) -> dict:
         rows.append(row)
         repo.write_csv(path, L.merge_ledger_header(cfg_cols, path, ext_keys), rows)
     return {"ok": True, "contract_id": cid, "auto_key": not typed}
+
+
+def api_contract_delete(data: dict) -> dict:
+    """删除一份合同，连同它的应收节点与收款明细（2026-12-09）。
+
+    为什么现在才做：系统此前**根本没有删除入口** —— 录错了只能进库删
+    （代码里那句"系统没有删除合同的入口，只能进数据库删"就是这个意思）。
+    智能体那边因此只能说"我没有删除能力"，而那是实话。
+
+    安全设计：
+      · 有收款记录的合同**默认不删**（收款是财务流水，删了无法复原），
+        真要删必须显式传 force=true，且确认卡上会把笔数写清楚；
+      · 节点逐个走既有 `api_delete_receivable`（复用它的权限检查与动态列处理）；
+      · 附件文件**不删**（COS 密钥没有删除权限，与节点删除同一口径），
+        留成孤儿由 check_orphans.py 定期列出。
+    """
+    _deny = _ledger_denied()
+    if _deny:
+        return _deny
+    _raw_pool = str(data.get("pool") or "").strip()
+    pool = _norm_pool(_raw_pool)
+    if _raw_pool and pool not in {p["key"] for p in _pools_for(_current_company_id())}:
+        return {"ok": False, "error": f"池不存在：{_raw_pool}"}
+    cid = str(data.get("contract_id") or "").strip()
+    ref = str(data.get("ref") or "").strip()
+    if not cid and not ref:
+        return {"ok": False, "error": "需要合同编号或内部 id"}
+
+    d = _pool_dir(pool)
+    path = d / "contracts.csv"
+    from api.nodes import _node_rows_for, api_delete_receivable
+
+    # ① 先找到这份合同（锁外读一遍，只为了拿 id 和统计）
+    rows = repo.read_table(path, unscope=True)
+    target = None
+    for r in rows:
+        if ref and str(r.get("id") or "") == ref:
+            target = r
+            break
+        if not ref and cid and str(r.get("contract_id") or "") == cid:
+            target = r
+            break
+    if target is None:
+        return {"ok": False, "error": f"合同不存在：{cid or ref}"}
+    _cid = str(target.get("contract_id") or "")
+    _id = str(target.get("id") or "")
+    _name = str(target.get("name") or "")
+
+    # ② 统计要连带删掉的东西（确认卡要显示，用户才知道自己在删什么）
+    node_rows, _npath = _node_rows_for(_cid, pool)
+    mine = [n for n in node_rows
+            if str(n.get("contract_ref") or "") == _id
+            or (not str(n.get("contract_ref") or "") and str(n.get("contract_id") or "") == _cid)]
+    paid_sum = Decimal("0")
+    for n in mine:
+        try:
+            paid_sum += Decimal(str(n.get("paid_amount") or "0").replace(",", "") or "0")
+        except Exception:
+            pass
+    try:
+        pay_rows = repo_db.db.rows(
+            "SELECT id FROM node_payment WHERE contract_ref=%s", (_id,))
+    except Exception:
+        pay_rows = []
+    n_pay = len(pay_rows)
+
+    if (n_pay or paid_sum > 0) and not bool(data.get("force")):
+        return {"ok": False,
+                "error": (f"这份合同有 {n_pay} 笔收款记录、已收合计 {paid_sum} 元，"
+                          f"删除会抹掉财务流水，所以默认不删。"
+                          f"确实要删（比如整份都是测试数据）请带 force=true 再调一次。")}
+
+    # ③ 删节点（复用既有实现：权限、动态列、锁都在里面）
+    deleted_nodes = 0
+    for n in mine:
+        nid = str(n.get("node_id") or "")
+        if not nid:
+            continue
+        r = api_delete_receivable({"pool": pool, "contract_id": _cid, "node_id": nid})
+        if r.get("ok"):
+            deleted_nodes += 1
+
+    # ④ 删收款明细 + 合同行
+    # ⚠️ 不能用 `repo.write_csv(rows 少一条)` 来"删"：那条路只 UPSERT 不删
+    #    （replace_scope 为 None 时按设计跳过 DELETE，防误清库），
+    #    接口会返回"删除成功"而库里行还在 —— 2026-12-09 实测踩到。
+    #    单行删除就是一条 DELETE，直接走存储层。
+    try:
+        repo_db.db.run("DELETE FROM node_payment WHERE contract_ref=%s", (_id,))
+    except Exception:
+        pass
+    with L.ledger_write_lock():
+        _n = repo_db.db.run("DELETE FROM contract WHERE id=%s AND pool_key=%s",
+                            (int(_id), pool))
+    if not _n:
+        return {"ok": False, "error": f"合同不存在：{_cid or ref}"}
+
+    return {"ok": True, "deleted": 1, "contract_id": _cid, "name": _name,
+            "nodes_deleted": deleted_nodes, "payments_deleted": n_pay,
+            "note": "附件文件未删除（与节点删除同一口径，需人工清理孤儿文件）。"}

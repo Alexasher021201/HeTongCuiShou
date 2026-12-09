@@ -429,7 +429,11 @@ def write(path: Path, table: str, rows: list[dict], replace_scope: dict | None =
     # 🚨 2026-11-06 事故护栏（库里删列后依然要守）：启动时 `_ensure_ledger_files()` 会给
     # 不存在的表「补空表」→ 调到这里且 rows=[]。空写入是"补文件头"，不是"把池清空"，
     # 必须直接丢弃（当年一次重启清空 261 条）。
-    if not rows:
+    # ⚠️ 2026-12-09 补口子：调用方**显式声明了 replace_scope** 时，rows=[] 的语义是
+    #    「把这个范围清空」，不是补空表 —— 典型就是删掉某合同最后一条动作日志：
+    #    keep 为空 → 这里 return → 接口回 ok、库里还在（用户实测「提示已删除，刷新还在」）。
+    #    所以带 scope 的空写入必须放行到下面的差集删除，只有无 scope 的才继续丢弃。
+    if not rows and not replace_scope:
         return
     # 作用域 = (企业, 池)。企业取不到就拒绝写 —— 宁可报错，也不能
     # 用「只按 pool_key」的条件去删别家企业的同池数据。

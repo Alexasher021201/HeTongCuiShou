@@ -3078,3 +3078,130 @@ input.ed-locked { background: #f5f6f9 !important; color: var(--ink-3) !important
 .node-att-row .al-att-del.danger-on {
   background: var(--danger); color: #fff; opacity: 1; font-size: 11px;
 }
+
+/* ---------------- 智能体对话（2026-12-09 P0） ----------------
+ * 三步：进度条（ag-steps）→ 正文（ag-say）→ 确认卡（ag-card）。
+ * 颜色全部走既有变量，不新增色板；卡片不用阴影，与设置页同口径。 */
+.ag-steps { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.ag-step { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.ag-step .ag-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line); margin-top: 5px; flex: none; }
+.ag-step.live { color: var(--ink-2); }
+.ag-step.live .ag-dot { background: var(--brand); animation: ag-pulse 1s ease-in-out infinite; }
+.ag-step.ok .ag-dot { background: var(--ok); }
+.ag-step.warn .ag-dot { background: var(--warn); }
+.ag-step.done .ag-dot { background: var(--ink-3); }
+@keyframes ag-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .ag-step.live .ag-dot { animation: none; } }
+
+.ag-say { font-size: 13px; line-height: 1.7; color: var(--ink); }
+.ag-sub { font-size: 12px; color: var(--ink-2); margin: 4px 0; }
+.ag-list { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+.ag-list li { margin: 2px 0; }
+.ag-k { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+.ag-err { font-size: 13px; line-height: 1.6; color: var(--danger); }
+.ag-done { font-size: 13px; color: var(--ok); }
+.ag-pre {
+  margin: 6px 0 0; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 8px; font-family: var(--mono); font-size: 12px; color: var(--ink-2);
+  white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto;
+}
+
+.ag-card {
+  margin-top: 10px; border: 1px solid var(--warn); border-radius: var(--radius);
+  background: #fff9ef; padding: 10px 12px;
+}
+.ag-card-hd { font-size: 12px; color: var(--warn); font-weight: 600; margin-bottom: 6px; }
+.ag-card-bd { font-size: 13px; color: var(--ink); line-height: 1.6; }
+.ag-card-ft { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.ag-card-ft .btn { font-size: 12px; padding: 4px 12px; }
+.ag-ttl { margin-left: auto; font-size: 11px; color: var(--ink-3); }
+
+/* ---------------- Markdown 渲染 + 复制（2026-12-09） ----------------
+ * 气泡本体是 white-space: pre-wrap（为了保留纯文本换行），进了 .md 必须改回 normal，
+ * 否则标签之间的空白会被当换行渲染，列表和表格会散架。 */
+.md { white-space: normal; font-size: 13px; line-height: 1.75; color: var(--ink); }
+.md-p { margin: 0 0 6px; }
+.md-p:last-child { margin-bottom: 0; }
+.md-h { margin: 12px 0 6px; font-weight: 600; line-height: 1.4; }
+h3.md-h { font-size: 14px; }
+h4.md-h { font-size: 13px; }
+h5.md-h, h6.md-h { font-size: 13px; color: var(--ink-2); }
+.md ul, .md ol { margin: 4px 0 8px; padding-left: 20px; }
+.md li { margin: 3px 0; }
+.md code {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px;
+  padding: 0 4px; font-family: var(--mono); font-size: 12px; color: var(--ink);
+}
+.md-pre {
+  margin: 8px 0; padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 8px; overflow: auto; max-height: 320px;
+}
+.md-pre code { border: none; background: transparent; padding: 0; font-size: 12px; line-height: 1.6; }
+.md-tbl-wrap { margin: 8px 0; overflow-x: auto; }
+.md-tbl { border-collapse: collapse; font-size: 12px; min-width: 60%; }
+.md-tbl th, .md-tbl td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; }
+.md-tbl th { background: var(--panel-2); font-weight: 600; white-space: nowrap; }
+.md-tbl tbody tr:nth-child(even) { background: rgba(0, 0, 0, .015); }
+.md blockquote {
+  margin: 6px 0; padding: 4px 10px; border-left: 3px solid var(--line);
+  color: var(--ink-2); background: var(--panel-2);
+}
+.md-hr { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
+.md a { color: var(--brand); text-decoration: none; }
+.md a:hover { text-decoration: underline; }
+
+.msg-acts { display: flex; gap: 6px; margin-top: 8px; }
+.msg-copy {
+  font-size: 12px; line-height: 1.6; color: var(--ink-3); background: transparent;
+  border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; cursor: pointer;
+}
+.msg-copy:hover { color: var(--ink); border-color: var(--ink-3); }
+
+/* 智能体表格（2026-12-09 P1）：复用 .md-tbl 的皮肤，只补编号链接与宽度约束 */
+.ag-rows { margin: 4px 0 8px; }
+.ag-tbl { min-width: 100%; }
+.ag-tbl th.num, .ag-tbl td.num { text-align: right; white-space: nowrap; }
+.ag-tbl td { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-tbl td:first-child { white-space: nowrap; }
+.ag-link { color: var(--brand); cursor: pointer; text-decoration: none; }
+.ag-link:hover { text-decoration: underline; }
+
+/* 导出件下载卡（2026-12-09）：悬浮面板里也要能点，别只做在独立页 */
+.ag-files { margin: 8px 0 2px; }
+.ag-file {
+  display: flex; align-items: center; gap: 8px; padding: 8px 11px;
+  border: 1px solid #cddcf8; background: var(--brand-soft); border-radius: 10px;
+  text-decoration: none; color: var(--ink); max-width: 100%;
+}
+/* 悬浮面板只有 ~300px 宽，文件名必须能截断，否则卡片被撑出去看不见（截图实测） */
+.ag-file-body b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-file:hover { border-color: var(--brand); }
+.ag-file-ico {
+  width: 26px; height: 26px; border-radius: 8px; background: var(--brand); color: #fff;
+  display: grid; place-items: center; font-size: 14px; flex: none;
+}
+.ag-file-body { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
+.ag-file-body b { font-size: 13px; font-weight: 600; }
+.ag-file-body span { font-size: 12px; color: var(--ink-2); }
+
+/* 面板头的「全屏」按钮（2026-12-09）：客户多数直接用 /agent 干活，这里给个口子 */
+.ai-full {
+  border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+  border-radius: 6px; font-size: 12px; padding: 2px 8px; cursor: pointer;
+  margin-right: 6px;
+}
+.ai-full:hover { color: var(--brand); border-color: var(--brand); }
+
+/* ============ 删除合同弹窗（2026-12-09 用户口径「设计得太过拥挤，间距宽一点」）============
+ * 原来标题、池选择、检索行、目标、按钮全贴在一起；现在逐块拉开，目标合同做成一块浅底卡片，
+ * 让"要删哪一条"一眼能看清。 */
+#del-card .row { margin-bottom: 14px; }
+#del-card #del-search-q { min-width: 280px; }
+#del-card #del-search-by { min-width: 120px; }
+#del-card #del-target {
+  margin: 2px 0 16px; padding: 10px 12px; border-radius: 8px;
+  background: #f6f8fb; border: 1px solid var(--line);
+  font-size: 13px; line-height: 1.7;
+}
+#del-card #del-actions { gap: 12px; align-items: center; margin-bottom: 6px; }
+#del-card #del-confirm .card { padding: 12px 14px; }

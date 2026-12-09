@@ -320,7 +320,9 @@
         var rem = $("#f-remember");
         rememberAfterLogin(account, password, !!(rem && rem.checked));
       }
-      location.replace("/");
+      // 2026-12-09 用户口径：登录后**直接进智能体**（多数客户只用这个页面），
+      // 要从智能体回 SaaS，点它左下角的「回系统」。
+      location.replace("/agent");
     } catch (err) {
       showErr("网络错误：" + err.message);
       $("#login-btn").disabled = false;

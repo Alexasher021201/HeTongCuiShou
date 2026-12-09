@@ -361,3 +361,66 @@ def _import_fields(args: dict) -> dict:
 def _kb_search(args: dict) -> dict:
     from api.kb import api_kb_search
     return api_kb_search(str(args.get("q") or ""), int(args.get("top") or 4))
+
+
+@tool(
+    name="zone_stats",
+    title="片区分布",
+    desc=("按**片区**统计合同份数与风险份数。"
+          "⚠️⚠️ 只要问题里出现「某片区 + 多少份 / 多少逾期 / 多少告警」，**必须先用这个工具**。"
+          "**不要**用 ledger_list 返回的行去数 —— 一页只有 20 行，数出来的数一定是错的"
+          "（2026-12-09 实测：模型拿一页 20 行数出「龙岗区逾期 0 份」，实际 5 份）。"
+          "数据来源与台账同一份行（`/api/pool_contracts`），只是按 `zone` 分组数一数 —— "
+          "**不是另一套口径**。"
+          "⚠️ 只给**份数**，不给金额：逾期未付金额请用 overview（全池口径，唯一来源），"
+          "别把本工具的分组数相加去凑金额。"
+          "⚠️ 片区名照抄返回里的 `zone`（台账写作「龙岗区」，不是「龙岗片区」）。"
+          "不传 pool 时两池各算一遍。"),
+    schema={"type": "object",
+            "properties": {
+                "pool": {"type": "string",
+                         "description": "池 key（从 pools 取）；不传=两个池都算"},
+            },
+            "required": []},
+    scope=_SCOPE_LOGIN, risk=RISK_READ, route=("GET", "/api/pool_contracts"),
+    tags=("stats",), composite=True,
+)
+def _zone_stats(args: dict) -> dict:
+    """按片区分组数份数。
+
+    为什么需要它（2026-12-09 实测）：问「某片区有多少份逾期」，模型没有任何工具能直接答，
+    于是反复调 contract_search 同参数，被循环保护掐断。
+    这里只做**计数**（`overdue_status == "逾期"` 是铁律 15 的唯一判据），
+    金额一概不算 —— 金额有 overview 这一个来源，多算一处就是第二套口径。
+    """
+    from api.contracts import api_pool_contracts_any
+    want = str(args.get("pool") or "").strip()
+    pools = [want] if want else ["ledger", "main"]
+    out = []
+    for p in pools:
+        try:
+            rows = api_pool_contracts_any({"pool": p}).get("contracts") or []
+        except Exception as e:
+            out.append({"pool": p, "error": f"{type(e).__name__}: {e}", "zones": []})
+            continue
+        by: dict[str, dict] = {}
+        for c in rows:
+            if not isinstance(c, dict):
+                continue
+            z = str(c.get("zone") or "").strip() or "（无片区）"
+            d = by.setdefault(z, {"zone": z, "contracts": 0,
+                                  "overdue": 0, "warning": 0, "retention": 0})
+            d["contracts"] += 1
+            st = str(c.get("overdue_status") or "")
+            if st == "逾期":
+                d["overdue"] += 1
+            elif st == "逾期预警":
+                d["warning"] += 1
+            elif st == "质保金延期":
+                d["retention"] += 1
+        zones = sorted(by.values(), key=lambda x: (-x["overdue"], -x["contracts"]))
+        out.append({"pool": p, "total": len(rows),
+                    "overdue_total": sum(z["overdue"] for z in zones),
+                    "zones": zones})
+    return {"ok": True, "pools": out,
+            "note": "只统计份数；金额请用 overview（全池口径）。"}

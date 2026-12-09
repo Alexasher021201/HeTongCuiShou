@@ -92,7 +92,7 @@ def load() -> None:
     """导入各域工具模块（触发注册）。幂等：重复调用不会重复注册。"""
     if getattr(load, "_done", False):
         return
-    from .tools import read, write     # noqa: F401  只读域（B2）/ 写域（B3）
+    from .tools import export, read, write   # noqa: F401  只读 / 写 / 导出
     load._done = True                    # type: ignore[attr-defined]
 
 

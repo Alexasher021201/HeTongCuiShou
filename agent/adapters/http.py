@@ -84,16 +84,64 @@ def api_agent_chat(body: dict) -> dict:
     hist = body.get("history")
     if hist is not None and not isinstance(hist, list):
         return {"ok": False, "error": "history 必须是数组"}
-    prov = str(body.get("provider") or "workbuddy")
+    # 默认走 DeepSeek：智能体**依赖原生工具调用**，而 WorkBuddy 连接器通道
+    # 不一定支持 function calling（2026-12-09 实测：用连接器时模型一次工具都没调，
+    # 却回「文件已生成，点上面的卡片下载」——纯编造）。要连接器就显式传 provider。
+    prov = str(body.get("provider") or "deepseek")
     if prov not in ("workbuddy", "deepseek"):
         return {"ok": False, "error": f"不支持的通道：{prov}"}
     native = body.get("native")
-    return orchestrator.run(msg,
-                            session=auth.get_request_user() or None,
-                            provider=prov,
-                            history=hist,
-                            max_steps=max(1, min(int(body.get("max_steps") or 8), 20)),
-                            native=(None if native is None else bool(native)))
+    common = dict(session=auth.get_request_user() or None, provider=prov,
+                  history=hist, native=(None if native is None else bool(native)),
+                  max_steps=max(1, min(int(body.get("max_steps") or 8), 20)))
+    # stream=1 → 边跑边推送（NDJSON，一行一条）。界面必须用它：
+    # 一次问答要 3–8 步、十几秒，阻塞式只有白屏。
+    if bool(body.get("stream")):
+        return {"__stream__": _chat_stream(msg, **common),
+                "ctype": "application/x-ndjson; charset=utf-8"}
+    return orchestrator.run(msg, **common)
+
+
+def _chat_stream(msg: str, **kw):
+    """把编排器的进度事件转成流。模型跑在**工作线程**里，HTTP 线程只管往外写。
+
+    为什么用线程 + 队列：编排器是同步阻塞的（一次模型调用可能几十秒），
+    不放到别的线程里就没法边算边推。
+    注意 `auth._ctx` 是 threading.local —— 身份由 `session=...` 显式传入，
+    dispatch 执行前会自己 set，所以换线程不会串身份。
+    """
+    import queue
+    import threading
+
+    q: queue.Queue = queue.Queue()
+
+    def work():
+        try:
+            r = orchestrator.run(msg, on_event=lambda e: q.put(e), **kw)
+        except Exception as e:
+            r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        q.put({"type": "final", "data": r})
+        q.put(None)
+
+    threading.Thread(target=work, daemon=True, name="agent-chat").start()
+    yield {"type": "start"}
+    while True:
+        evt = q.get()
+        if evt is None:
+            break
+        yield evt
+
+
+def api_agent_confirm(body: dict) -> dict:
+    """POST /api/agent/confirm —— 页面上的「确认执行」按钮走这里。
+
+    凭票据取出**当时存下的工具与参数**直接执行，参数不回传、不经过模型。
+    这样"确认"真的由人点出来，token 也不会出现在模型上下文里。
+    """
+    tok = str((body or {}).get("confirm_token") or "").strip()
+    if not tok:
+        return {"ok": False, "error": "缺少 confirm_token"}
+    return dispatch.confirm_and_run(tok, session=auth.get_request_user() or None)
 
 
 def api_agent_mcp(body: dict) -> dict:

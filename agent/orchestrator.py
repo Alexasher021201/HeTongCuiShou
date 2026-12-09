@@ -27,6 +27,7 @@ replan（下一步）
 from __future__ import annotations
 
 import json
+import re
 import secrets
 
 import auth
@@ -34,9 +35,135 @@ from . import audit, dispatch, identity, prompts, registry
 from .channel import Channel, available
 
 
-_MAX_TOOL_CHARS = 12000      # 单个工具结果回填给模型的最大字符数
+# 单个工具结果回填给模型的最大字符数。
+# 2026-12-09 实测：台账一页 20 行（每行字段很全）就超过 12000 字，模型只看到 7 行，
+# 于是回答"第 8 条起被截断了" —— 而界面明明画了 20 行，用户会觉得它对不上。
+_MAX_TOOL_CHARS = 24000
 _MAX_LIST_ROWS = 20          # 列表类结果回填前只留前 N 行（汇总请用 overview）
 _MAX_SAME_TOOL = 3           # 同一个工具在一次对话里最多调 3 次（防反复查同一件事）
+_MAX_UI_ROWS = 20            # 推给界面画表格的行数上限
+
+# 用户明说要"文件"时，模型必须真的调 export_contracts。
+# 2026-12-09 实测：它一次工具都没调，回一句「文档已生成，卡片应该在这条回复下方」——
+# 用户看到的是空白。这里做成确定性检查：没调就重试一次，还没有就如实报错，绝不放它"宣布成功"。
+_EXPORT_WORDS = ("导出", "下载", "xlsx", "excel", "csv", "markdown", "md格式", "md 格式",
+                 "word", "文档", "表格文件")
+
+
+def _wants_export(text: str) -> bool:
+    t = str(text or "").lower()
+    return any(w in t for w in _EXPORT_WORDS)
+
+
+# "要数据"的问法：这类问题**必须**真的查一次，不许凭历史复述。
+# 2026-12-09 用户实测：会话里问过一嘴之后，再问会直接复述上一轮的结论（连"界面已渲染"一起抄）。
+_LIST_WORDS = ("合同", "明细", "列表", "列出", "列一下", "有哪些", "多少份", "多少钱", "前几",
+               "前 5", "前 10", "前 8", "逾期", "告警", "片区", "台账")
+
+
+_NUM_RE = re.compile(r"\d[\d,]{2,}")
+
+
+def _looks_like_data(text: str) -> bool:
+    """正文里有没有"具体数字结论"（份数/金额）。有就说明它在报数，不是在反问。"""
+    return bool(_NUM_RE.search(str(text or "")))
+
+
+def _needs_tools(text: str) -> bool:
+    t = str(text or "")
+    return _wants_export(t) or any(w in t for w in _LIST_WORDS)
+
+
+def _strip_md_tables(text: str) -> tuple[str, bool]:
+    """去掉回答里的 markdown 表格。返回 (新文本, 是否删过表)。
+
+    为什么要在服务端做（2026-12-09 实测）：界面已经把**工具返回的行**渲染成表了，
+    但模型仍会在正文里再画一张（列还更多、数还可能不同），用户看到两张表很困惑。
+    提示词里写了"不要输出明细表"，但模型不总听 —— 所以这里做一次确定性清理。
+    只删"连续 ≥2 行以 | 开头"的块（真表格一定有表头 + 分隔行），不碰单行的 | 字符。
+    """
+    lines = str(text or "").split("\n")
+    out: list[str] = []
+    buf: list[str] = []
+    dropped = False
+    for ln in lines:
+        if ln.strip().startswith("|"):
+            buf.append(ln)
+            continue
+        if len(buf) >= 2:
+            dropped = True          # 这一块是表格，丢掉
+        else:
+            out.extend(buf)         # 只有一行带竖线，当普通文字留着
+        buf = []
+        out.append(ln)
+    if len(buf) >= 2:
+        dropped = True
+    else:
+        out.extend(buf)
+    res: list[str] = []
+    for ln in out:
+        if ln.strip() == "" and res and res[-1].strip() == "":
+            continue
+        res.append(ln)
+    return "\n".join(res).strip(), dropped
+
+
+_UI_SENT_HINT = ("界面", "页面", "表格", "卡片")
+
+
+def _scrub_ui_claims(text: str) -> str:
+    """删掉一切**解说界面的句子**（2026-12-09 用户口径）。
+
+    用户原话：「它又说已经渲染了」——不管是真渲染了还是没渲染，都不要模型来解说界面。
+    表格、卡片、跳转都由界面自己表达，模型只给数据与判断。
+
+    为什么必须做确定性清理而不是只靠提示词：模型看不见界面，只能猜；
+    而且用户本地的会话历史里存着早期版本的错话，它会把那些当范例照着学。
+    按句切（。；！？换行），命中的整句删掉；删完收拾孤立的标点和空行。
+    """
+    if not text:
+        return text
+    out: list[str] = []
+    for seg in re.split(r"([。；！？\n])", str(text)):
+        if any(w in seg for w in ("界面", "页面", "表格", "卡片")):
+            continue
+        out.append(seg)
+    cleaned = "".join(out)
+    cleaned = re.sub(r"^[。；！？、，\s]+", "", cleaned)          # 删句后留在开头的标点
+    cleaned = re.sub(r"(?m)^[。；！？、，\s]+$", "", cleaned)     # 整行只剩标点的
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    return cleaned.strip()
+
+
+def _brief_rows(tool: str, args: dict, res: dict) -> list[dict]:
+    """把工具返回的合同行压成界面能直接画表格的一小份（**只给界面，不给模型**）。
+
+    为什么不渲染模型那段 markdown 里的表：模型可能漏行、改数、或者干脆只用文字描述。
+    界面上直接按工具**真实返回**画表，点编号还能跳台账 —— 这才是"看得见的数据"。
+    只取 5 个字段、最多 20 行；金额仍是元。
+    """
+    if not isinstance(res, dict) or not res.get("ok", True):
+        return []
+    # 两种形态都要认：ledger_list 是 contracts，contract_search 是 items。
+    # 只认一种就会"模型查到了、界面没画"，然后模型自己编一句"表格已渲染"（2026-12-09 实测）。
+    rows = res.get("contracts")
+    if not isinstance(rows, list):
+        rows = res.get("items")
+    if not isinstance(rows, list):
+        return []
+    pool = str(args.get("pool") or "").strip()
+    out = []
+    for c in rows[:_MAX_UI_ROWS]:
+        if not isinstance(c, dict):
+            continue
+        out.append({"ref": c.get("id"), "cid": str(c.get("contract_id") or ""),
+                    "name": str(c.get("name") or ""),
+                    "cp": str(c.get("counterparty") or ""),
+                    "amt": str(c.get("amount") or ""),
+                    "prog": str(c.get("progress") or ""),
+                    "pool": str(c.get("pool") or pool or "")})
+    return out
 
 
 def _trim_for_model(name: str, result: dict) -> tuple[str, str]:
@@ -63,10 +190,27 @@ def _trim_for_model(name: str, result: dict) -> tuple[str, str]:
     return s, note
 
 
-def run(message: str, *, session: dict | None = None, provider: str = "workbuddy",
+# 默认通道是 DeepSeek（2026-12-09 用户口径）：WorkBuddy 连接器不是强依赖，
+# 客户多数是直接用 /agent 页面，不接 MCP。而且连接器通道不支持 function calling，
+# 当默认会直接毁掉"智能体能干活"这件事。
+def run(message: str, *, session: dict | None = None, provider: str = "deepseek",
         history: list[dict] | None = None, max_steps: int = 8,
-        native: bool | None = None) -> dict:
-    """跑一轮对话。返回 {ok, text, steps, mode, trace, fallback_note?}。"""
+        native: bool | None = None, on_event=None) -> dict:
+    """跑一轮对话。返回 {ok, text, steps, mode, trace, fallback_note?}。
+
+    `on_event(dict)` 是可选的进度回调（每条事件形如
+    `{"type":"call"|"result"|"note", "step":1, "tool":"ledger_list", "ok":true}`）。
+    界面靠它显示"正在查台账…"，不然用户要盯着空白等十几秒。
+    **回调抛异常一律吞掉** —— 进度条坏了不能让正经业务跟着挂。
+    """
+    def _emit(evt: dict) -> None:
+        if on_event is None:
+            return
+        try:
+            on_event(evt)
+        except Exception:
+            pass
+
     registry.load()
     sess = session if session is not None else auth.get_request_user()
     if not sess:
@@ -87,7 +231,11 @@ def run(message: str, *, session: dict | None = None, provider: str = "workbuddy
     ch = Channel(provider, native)
 
     # —— 工具按身份裁剪 ——
-    max_risk = "L0" if identity.is_read_only(sess) else "L1"
+    # 2026-12-09 修：这里原来给非只读身份封顶 L1，把 **L2（需二次确认）** 的工具全滤掉了 ——
+    # contract_edit / nodes_set / node_delete / node_attach_delete 模型根本看不见，
+    # 于是用户说"把甲方改一下"，它只能答"系统里没有修改入口"（评测用例 5 抓到）。
+    # 二次确认的闸是**确认票据 + 用户点确认**，不是"不给工具"。
+    max_risk = "L0" if identity.is_read_only(sess) else "L2"
     specs = registry.llm_tools(max_risk=max_risk)
     if not specs:
         return {"ok": False, "error": "当前身份没有可用工具"}
@@ -102,11 +250,17 @@ def run(message: str, *, session: dict | None = None, provider: str = "workbuddy
     rid = secrets.token_hex(6)
     trace: list[dict] = []
     seen: dict[str, int] = {}
+    ui_rows = 0          # 已推给界面的表格行数；>0 时把正文里重复的 markdown 表删掉
     used: dict[str, int] = {}
     tokens_in = tokens_out = 0
+    export_nudged = False     # 只提醒一次，避免死循环
+    _dup_skips = 0            # 同参重复调用跳过次数
+    no_more_tools = False     # 连续重复后：本轮不许再调工具，直接用已有结果作答
+    exported_done = False     # 这一轮已经真的导出过（导出完最后一步当然没有新调用）
 
     for step in range(1, max_steps + 1):
-        r = ch.complete(msgs, specs)
+        # no_more_tools：连续重复调用后不再给工具，逼它用已有数据回答
+        r = ch.complete(msgs, [] if no_more_tools else specs)
         if not r.get("ok"):
             return {"ok": False, "error": r.get("error") or "模型调用失败",
                     "mode": r.get("mode"), "steps": step - 1,
@@ -115,8 +269,46 @@ def run(message: str, *, session: dict | None = None, provider: str = "workbuddy
         tokens_out += int(r.get("tokens_out") or 0)
 
         calls = r.get("tool_calls") or []
+        if not calls and not trace and _needs_tools(text_in):
+            # 用户要数据/要文件，模型却想**凭历史直接回话** —— 打回去一次，要求真查。
+            # 2026-12-09 用户实测：问过一次之后再问，它会复述上一轮结论（连"界面已渲染"一起抄）。
+            if not export_nudged:
+                export_nudged = True
+                msgs.append({"role": "user", "content":
+                             "【系统提示】这个问题必须**现在真的调用工具查一次**，"
+                             "不要凭上一轮的结论复述（数据可能已变，界面也不由你判断）。"
+                             "要导文件就调 export_contracts；查合同/片区/逾期就调对应查询工具。"})
+                continue
+            # 提醒过了还是不动手。**反问范围是合法的**（"你要哪个池/哪个片区？"），
+            # 不能把这种也判成失败 —— 真正要拦的是"假装查过、直接报数"。
+            _ask = str(r.get("text") or "").strip()
+            _is_question = ("？" in _ask or "?" in _ask) and len(_ask) < 500
+            if _is_question and not _looks_like_data(_ask):
+                return {"ok": True, "text": _ask, "steps": step, "mode": r.get("mode"),
+                        "trace": trace, "rid": rid}
+            return {"ok": False,
+                    "error": ("这一轮没有真正去查数据（模型没有调用任何工具），所以没有结论可给。"
+                              "再说一次就行；如果是导出，可以写「导出润达池龙岗区 xlsx」。"),
+                    "steps": step, "mode": r.get("mode"), "trace": trace, "rid": rid}
         if not calls:
-            out = {"ok": True, "text": str(r.get("text") or "").strip(),
+            _text = str(r.get("text") or "").strip()
+            _table_dropped = False
+            if ui_rows:
+                _text, _dropped = _strip_md_tables(_text)
+                _table_dropped = _dropped
+                if _dropped:
+                    # 表被删了，正文可能剩下"前 10 份是："这种半句话 —— 补一句指向，
+                    # 这句是真的（确实推了表格行），不算描述界面
+                    _text = (_text + "\n\n（明细见上方表格）").strip()
+            # 最后一道：解说界面的话一律删掉（不管这一轮有没有真渲染出表格）
+            _text = _scrub_ui_claims(_text)
+            if exported_done and "文件已生成" not in _text:
+                # 卡片在界面上，这句话是真的，补回来（原句里"点卡片"被清掉了）
+                _text = ("文件已生成。\n\n" + _text).strip()
+            if _table_dropped and ui_rows:
+                # 这是我们自己补的指向句，放在清理之后，不会被误删
+                _text = (_text + "\n\n（明细见下方表格）").strip()
+            out = {"ok": True, "text": _text,
                    "steps": step, "mode": r.get("mode"), "trace": trace,
                    "provider": r.get("provider"), "rid": rid,
                    "tokens_in": tokens_in, "tokens_out": tokens_out}
@@ -129,12 +321,22 @@ def run(message: str, *, session: dict | None = None, provider: str = "workbuddy
         for c in calls:
             name, args = c.get("name") or "", c.get("args") or {}
             sig = audit.args_hash({"t": name, "a": args})
+            _emit({"type": "call", "step": step, "tool": name})
             seen[sig] = seen.get(sig, 0) + 1
             if seen[sig] >= 2:
-                return {"ok": False,
-                        "error": f"模型在原地打转（重复调用 {name} 且参数相同两次），已停下。"
-                                 f"请把问题说得更具体一点。",
-                        "steps": step, "mode": r.get("mode"), "trace": trace, "rid": rid}
+                # 同一个工具 + 同样的参数再来一次：结果不会变。
+                # 以前是直接报错终止 —— 用户拿到一句"模型在原地打转"，明明数据第一次就查到了。
+                # 现在改成**喂回一句提示**并跳过这次调用，让它用已有结果作答；
+                # 连跳两次还不收敛，再强制它停止调工具、直接回答。
+                _dup_skips += 1
+                results.append((c, {"ok": False,
+                                    "error": "这个查询刚刚已经做过，结果在上一条工具返回里。"
+                                             "请直接用那份结果回答，不要重复查询。"}, "dup"))
+                if _dup_skips >= 2:
+                    msgs.append({"role": "user", "content":
+                                 "【系统提示】不要再调用任何工具了，直接用已经查到的结果回答用户。"})
+                no_more_tools = _dup_skips >= 2
+                continue
             used[name] = used.get(name, 0) + 1
             if used[name] > _MAX_SAME_TOOL:
                 return {"ok": False,
@@ -142,6 +344,20 @@ def run(message: str, *, session: dict | None = None, provider: str = "workbuddy
                                  f"多半是问题太宽或参数一直没对上，请换个问法。",
                         "steps": step, "mode": r.get("mode"), "trace": trace, "rid": rid}
             res = dispatch.call(name, args, session=sess, idem=f"{rid}-{step}-{sig[:8]}")
+            if name == "export_contracts":
+                exported_done = True
+            _rows_now = _brief_rows(name, args, res)
+            ui_rows += len(_rows_now)
+            # 导出类工具返回下载链接 → 单独推一条 file 事件，界面渲染成可点的卡片
+            if isinstance(res, dict) and res.get("ok") and res.get("url"):
+                _emit({"type": "file", "step": step, "tool": name,
+                       "url": str(res.get("url") or ""),
+                       "filename": str(res.get("filename") or ""),
+                       "rows": res.get("rows")})
+            _emit({"type": "result", "step": step, "tool": name,
+                   "ok": bool(res.get("ok", True)),
+                   "rows": _rows_now,
+                   "total": (res.get("total") if isinstance(res, dict) else None)})
             trace.append({"step": step, "tool": name, "ok": bool(res.get("ok", True)),
                           "ms": 0, "args_hash": sig})
 
@@ -153,10 +369,17 @@ def run(message: str, *, session: dict | None = None, provider: str = "workbuddy
                         "tool": name, "steps": step, "mode": r.get("mode"),
                         "trace": trace, "rid": rid}
             if isinstance(res, dict) and res.get("needs_confirmation"):
+                # ⚠️ res["error"] 是**给模型的指令**（"请把内容原样告诉用户，再带 token 调一次"），
+                # 直接当 text 返给界面，用户会看到一段莫名其妙的系统话术（2026-12-09 实测）。
+                # 面向用户只用一句人话，具体改什么由确认卡呈现。
+                _is_del = "delete" in name
                 return {"ok": False, "needs_confirmation": True,
-                        "text": str(res.get("error") or "这一步需要你确认"),
+                        "text": ("这次删除需要你确认后才会执行。" if _is_del
+                                 else "这条改动需要你确认后才会执行。"),
                         "tool": name, "risk": (res.get("_agent") or {}).get("risk"),
                         "args_hash": (res.get("_agent") or {}).get("args_hash"),
+                        "confirm_token": res.get("confirm_token") or "",
+                        "pending": res.get("pending") or {},
                         "steps": step, "mode": r.get("mode"), "trace": trace, "rid": rid}
             body, note = _trim_for_model(name, res)
             results.append((c, res, (note + "\n" + body).strip() if note else body))

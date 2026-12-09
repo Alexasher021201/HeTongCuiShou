@@ -655,3 +655,49 @@ def _node_attach_delete(args: dict) -> dict:
                           f"剩余凭证 {len(after)} 份：{'、'.join(after) or '无'}"))
     return out
 
+
+
+def _precheck_delete_contract(args: dict) -> str:
+    """删合同的前置检查：先把对象认准，别删错池的那一份。"""
+    if not str(args.get("contract_id") or args.get("ref") or "").strip():
+        return "需要合同编号或内部 id；先调 contract_detail 确认是哪一份"
+    return ""
+
+
+@tool(
+    name="contract_delete",
+    title="删除合同",
+    desc=("删除一份合同（连同它的应收节点、收款明细）。**不可逆。**"
+          "用户说「把这份删掉」「这条是测试数据删了」时才用。"
+          "⚠️ 有收款记录的合同默认删不了（收款是财务流水）——工具会返回错误说明，"
+          "此时要如实告诉用户需要一个 force 参数，**不要自己偷偷加 force 再试一次**。"
+          "⚠️ 删除前先用 contract_detail 确认对象，编号/名称说给用户听，让他知道删的是哪一份。"
+          "属于不可逆操作：第一次调用只返回确认卡，用户点确认后才带 confirm_token 执行。"),
+    schema={"type": "object",
+            "properties": {
+                "contract_id": {"type": "string", "minLength": 1, "maxLength": 60},
+                "pool": {"type": "string", "description": "池 key；两池同编号时必须给"},
+                "ref": {"type": "integer", "description": "内部主键（更精确，优先用）"},
+                "reason": {"type": "string", "maxLength": 100,
+                           "description": "删除原因（写进审计）"},
+            },
+            "required": ["contract_id"]},
+    scope=_SCOPE_WRITE, risk=RISK_CONFIRM, route=("POST", "/api/contract_delete"),
+    tags=("write",), precheck=_precheck_delete_contract,
+)
+def _contract_delete(args: dict) -> dict:
+    from api.contracts import api_contract_delete
+    match, err = _match(args)
+    if err:
+        return err
+    body = {"pool": match.get("pool") or "", "contract_id": match.get("contract_id") or "",
+            "ref": match.get("id") or match.get("ref") or ""}
+    api = api_contract_delete(body)
+    if not api.get("ok"):
+        return {"ok": False, "error": api.get("error") or "删除失败"}
+    return _envelope(api, match,
+                     [{"field": "合同", "want": "已删除",
+                       "got": f"节点 {api.get('nodes_deleted')} 个 / 收款 {api.get('payments_deleted')} 笔",
+                       "same": True}],
+                     note=str(api.get("note") or ""))
+

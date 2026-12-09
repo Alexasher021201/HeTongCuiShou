@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智能体 · 合同催收</title>
+<link rel="stylesheet" href="/agent.css">
+<link rel="icon" href="/favicon.ico">
+</head>
+<body>
+<div class="shell" id="shell">
+
+  <aside class="side" id="side">
+    <div class="brand">
+      <span class="logo">合</span>
+      <div class="brand-txt">
+        <b>智能体</b>
+        <span>合同催收管理系统</span>
+      </div>
+    </div>
+
+    <button class="btn-new" id="btn-new" type="button">＋ 新对话</button>
+
+    <div class="side-label">最近</div>
+    <div class="conv-list" id="conv-list"></div>
+
+    <div class="side-foot">
+      <div class="who" id="who">—</div>
+      <a class="back" href="/">回系统</a>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="btn-menu" type="button" aria-label="菜单">☰</button>
+      <div class="top-title" id="top-title">新对话</div>
+      <div class="top-right">
+        <label class="pick">
+          <span>模型</span>
+          <select id="sel-provider">
+            <option value="deepseek">DeepSeek</option>
+            <option value="workbuddy">WorkBuddy 连接器</option>
+          </select>
+        </label>
+        <button class="icon-btn" id="btn-clear" type="button" title="清空当前对话">清空</button>
+      </div>
+    </header>
+
+    <div class="thread" id="thread">
+      <div class="wrap" id="wrap">
+        <div class="empty" id="empty">
+          <h1>问台账，或者直接让它改</h1>
+          <p>它真的会去查数据、调接口；改数据前会先让你确认。</p>
+          <div class="examples" id="examples"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="wrap">
+        <div class="box">
+          <textarea id="input" rows="1" placeholder="例如：润达池龙岗片区有多少份逾期合同？"></textarea>
+          <div class="box-foot">
+            <span class="hint">Enter 发送 · Shift+Enter 换行 · 数据按你的角色权限返回</span>
+            <button class="send" id="send" type="button">发送</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="/agent.js"></script>
+</body>
+</html>

@@ -39,19 +39,32 @@ def _gc() -> None:
             _TICKETS.pop(k, None)
 
 
-def issue(tool: str, sig: str, session: dict, *, title: str = "") -> dict:
-    """签发一张票据。返回给调用方（模型）的只有 token 与有效期。"""
+def issue(tool: str, sig: str, session: dict, *, title: str = "",
+          args: dict | None = None) -> dict:
+    """签发一张票据。返回给调用方（模型）的只有 token 与有效期。
+
+    `args` 是**这份被确认的参数原样**。存它是为了让「页面按钮」那条路能直接执行 ——
+    用户在界面上点「确认」，前端只传 token，服务端拿存下来的参数去跑，
+    不用把参数再回传一遍（也不会被换掉）。
+    """
     _gc()
+    import copy
     tok = secrets.token_urlsafe(18)
     _TICKETS[tok] = {"tool": str(tool), "sig": str(sig),
                      "uid": str((session or {}).get("user_id") or ""),
                      "title": str(title or ""),
+                     "args": copy.deepcopy(args or {}),
                      "exp": time.time() + TICKET_TTL, "at": time.time()}
     return {"token": tok, "expires_in": TICKET_TTL}
 
 
+def take(token: str) -> dict | None:
+    """取出并删除（页面确认用）。调用方自己校验过期/归属。"""
+    return _TICKETS.pop(str(token or "").strip(), None)
+
+
 def consume(token: str, tool: str, sig: str, session: dict) -> tuple[bool, str]:
-    """核销票据。**取出即删**，失败也删（失败一次就该重新确认，不给重试机会）。"""
+    """核销票据（模型带票回来的那条路）。**取出即删**，失败也删。"""
     tok = str(token or "").strip()
     rec = _TICKETS.pop(tok, None)
     if not rec:

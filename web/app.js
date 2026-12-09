@@ -398,6 +398,9 @@ const SETTINGS_SCROLL = {};          // 每个设置页自己的滚动位置，�
 let charts = [];   // ECharts 实例池：切视图时 resize，重建时先 dispose
 // 侧边栏点击 → 激活对应视图并按需懒加载该视图数据
 $$(".nav-item").forEach(el => el.addEventListener("click", () => {
+  // data-href = 跳出 SPA 的入口（目前只有「智能体（全屏）」）。
+  // 必须在这里就 return，否则下面会去找 #view-agent 这个不存在的视图而报错。
+  if (el.dataset.href) { window.open(el.dataset.href, "_blank"); return; }
   // 切页面时先收起节点抽屉（2026-11-18）：抽屉开着还锁着 body 滚动，
   // 不关就换页会留下"页面滚不动"的假故障。
   if (typeof closeNodePop === "function") closeNodePop();
@@ -1028,6 +1031,62 @@ async function renderAcContractOptions() {
   sel.innerHTML = '<option value="">不携带</option>' + list.map(c =>
     `<option value="${esc(c.contract_id)}">${esc(contractLabel(c.contract_id))} · ${esc(c.name)}</option>`).join("");
   if (keep && list.some(c => c.contract_id === keep)) sel.value = keep;
+  acContractSyncText();          // 2026-12-09：把选中项回显到搜索框
+}
+
+/* ---------- 动作留痕「合同」可搜索（2026-12-09 用户口径）----------
+ * 原来是原生 select 塞全量几百条，滚轮要滚很久。现在改成输入框 + 候选菜单：
+ *   · 输入档案编号或项目名称都能筛（两边一起匹配，最多列 60 条）；
+ *   · #ac-contract 仍是原来的 select（隐藏），所有既有逻辑照旧读它的 value。 */
+function acContractSyncText() {
+  const sel = $("#ac-contract"), q = $("#ac-contract-q");
+  if (!sel || !q) return;
+  const opt = sel.options[sel.selectedIndex];
+  q.value = (opt && opt.value) ? opt.textContent : "";
+}
+function acContractRenderMenu(kw) {
+  const sel = $("#ac-contract"), box = $("#ac-contract-menu");
+  if (!sel || !box) return;
+  const k = String(kw || "").trim().toLowerCase();
+  const hits = [];
+  for (let i = 1; i < sel.options.length && hits.length < 60; i++) {
+    const o = sel.options[i];
+    if (!k || String(o.textContent || "").toLowerCase().indexOf(k) >= 0) hits.push(o);
+  }
+  box.innerHTML = hits.length
+    ? hits.map(function (o) {
+        const parts = String(o.textContent || "").split(" · ");
+        const cid = parts.shift() || "";
+        return '<div class="menu-item ed-srch-item" data-ac-pick="' + esc(o.value) + '">'
+          + '<span class="ed-srch-cid">' + esc(cid) + "</span>"
+          + '<span class="ed-srch-name">' + esc(parts.join(" · ")) + "</span></div>";
+      }).join("")
+    : '<div class="menu-item muted">没有匹配的合同</div>';
+  box.hidden = false;
+}
+function acBindContractSearch() {
+  const q = $("#ac-contract-q"), menu = $("#ac-contract-menu"), sel = $("#ac-contract");
+  if (!q || !menu || !sel) return;
+  q.addEventListener("input", function () { acContractRenderMenu(q.value); });
+  q.addEventListener("focus", function () { acContractRenderMenu(q.value); });
+  menu.addEventListener("mousedown", function (e) {
+    const it = e.target.closest("[data-ac-pick]");
+    if (!it) return;
+    e.preventDefault();                     // 别让输入框先失焦
+    sel.value = it.getAttribute("data-ac-pick");
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    acContractSyncText();
+    menu.hidden = true;
+  });
+  q.addEventListener("keydown", function (e) { if (e.key === "Escape") menu.hidden = true; });
+  document.addEventListener("click", function (e) {
+    if (!menu.hidden && !e.target.closest("#ac-contract-wrap")) menu.hidden = true;
+  });
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", acBindContractSearch);
+} else {
+  acBindContractSearch();
 }
 
 async function runPatrol(tipEl) {
@@ -1061,9 +1120,16 @@ async function sendChat() {
     await kbSearch(text);
     return;
   }
+  if (CHAT_STATE.mode === "agent") {
+    $("#chat-input").value = "";
+    CHAT_HISTORY.push({ role: "user", content: text });
+    await sendAgent(text);
+    return;
+  }
   const kb = CHAT_STATE.kb === "1";             // 是否注入向量检索片段
   const provider = CHAT_STATE.provider;         // 模型通道：deepseek | workbuddy
   addMsg("user", text);
+  chatHistPush("user", text);
   $("#chat-input").value = "";
   const thinking = addMsg("assistant", "", true);
   try {
@@ -1071,7 +1137,10 @@ async function sendChat() {
                                       kb, provider});
     if (!r.ok) throw new Error(r.error || "调用失败");
     CHAT_HISTORY.push({role: "user", content: text}, {role: "assistant", content: r.content});
-    thinking.querySelector(".body").textContent = r.content;
+    // 2026-12-09：模型回复本来带 markdown，直接 textContent 会显示成满屏星号。
+    thinking.querySelector(".body").innerHTML = mdToHtml(r.content);
+    attachCopyBtn(thinking, r.content);
+    chatHistPush("assistant", r.content);
     clampAssistantBubble(thinking);          // 长回复默认折叠，别让一条消息占满整屏
     // 「本次链路」卡与气泡上的「脱敏/分级」徽标均已按用户口径删除（2026-10-16）：
     // 自建云服务器运维，不再做脱敏与数据分级。只有「降级到备用通道」这条不能静默，
@@ -1105,6 +1174,447 @@ function attachRetry(el, text) {
   });
   bubble.appendChild(b);
 }
+/* ---------------- 智能体（2026-12-09 P0） ----------------
+ * 与「智能模式」的区别：不把台账切片塞给模型让它"照着答"，而是让模型**调工具**去查、去改。
+ * 一次问答可能 3–8 步，所以走流式（NDJSON）：每调一个工具推一条事件，
+ * 界面先显示"正在查台账…"，不用盯着空白等十几秒。
+ * 写操作：服务端只回确认卡 + 票据，用户点「确认执行」由前端直接调 /api/agent/confirm
+ * （参数存在服务端票据里，不回传、不经模型）—— 这才是真的"人点了才算"。 */
+const AGENT_TOOL_CN = {
+  pools: "池清单", overview: "首页态势", ledger_list: "台账列表", contract_detail: "合同详情",
+  contract_payments: "收款明细", contract_actions: "催收流水", contract_search: "搜合同",
+  alerts: "告警清单", dashboard: "驾驶舱", collection_queue: "催收队列",
+  import_fields: "导入字段", kb_search: "知识库检索", contract_add: "新增登记",
+  contract_edit: "台账修改", nodes_set: "登记节点", payment_add: "登记收款",
+  progress_set: "改项目状态", node_delete: "删除节点",
+  node_attach_upload: "上传凭证", node_attach_delete: "删除凭证",
+  zone_stats: "片区分布", export_contracts: "导出清单",
+};
+function agToolName(t) { return AGENT_TOOL_CN[t] || t || "工具"; }
+
+/* 确认卡里的字段名要给人看，不能把 counterparty 这种英文键直接甩出来。
+ * 只列常用字段；没收录的就显示原键 —— 宁可生硬也不要编一个中文名。 */
+const AG_FIELD_CN = {
+  name: "项目名称", counterparty: "甲方全称", amount: "实际合同额", amount_type: "金额性质",
+  zone: "所属片区", progress: "项目进度", sign_date: "签订日期", delivery_date: "交付日期",
+  acceptance_date: "竣工验收日", pay_term_days: "约定付款期限", status: "合同状态",
+  cp_type: "业主类型", dispute_clause: "争议解决方式", arbitrator: "仲裁机构",
+  interest_clause: "逾期利率条款", paid_amount: "已回款金额",
+};
+function agField(k) { return AG_FIELD_CN[k] || k; }
+
+/* 把「待确认的参数」翻成人话；翻不出来就原样列 JSON —— 不猜、不美化 */
+function agDescribePending(p) {
+  const t = (p && p.tool) || "";
+  const a = (p && p.args) || {};
+  if (!p || !p.tool) return '<div class="ag-sub">（参数未返回，请刷新后重试）</div>';
+  if (t === "contract_edit" && a.changes) {
+    const rows = Object.keys(a.changes).map(k =>
+      `<li><span class="ag-k">${esc(agField(k))}</span> → <b>${esc(a.changes[k])}</b></li>`).join("");
+    return `<div class="ag-sub">合同 <b>${esc(a.contract_id || "")}</b>${a.pool ? "（" + esc(poolName(a.pool)) + "）" : ""}</div><ul class="ag-list">${rows}</ul>`;
+  }
+  if (t === "nodes_set" && Array.isArray(a.nodes)) {
+    const rows = a.nodes.map(n =>
+      `<li><b>${esc(n.desc || "")}</b> ${esc(n.amount || "")} 元${n.due_date ? "，到期 " + esc(n.due_date) : ""}</li>`).join("");
+    return `<div class="ag-sub">合同 <b>${esc(a.contract_id || "")}</b>，共 ${a.nodes.length} 个节点${a.sync ? "（未列出的节点会被删除）" : ""}</div><ul class="ag-list">${rows}</ul>`;
+  }
+  if (t === "contract_delete") {
+    // 删除合同是不可逆的：写清删哪一份、连带删什么
+    return `<div class="ag-sub">合同 <b>${esc(a.contract_id || "")}</b>`
+      + `${a.pool ? "（" + esc(poolName(a.pool)) + "）" : ""}</div>`
+      + `<div class="ag-sub">会连同它的应收节点与收款明细一起删除，<b>不可恢复</b>。</div>`
+      + `${a.reason ? '<div class="ag-sub">原因：' + esc(a.reason) + "</div>" : ""}`;
+  }
+  if (t === "node_delete") {
+    return `<div class="ag-sub">合同 <b>${esc(a.contract_id || "")}</b>，删除节点 <b>${esc(a.node_id || "")}</b></div>`;
+  }
+  if (t === "node_attach_delete") {
+    return `<div class="ag-sub">合同 <b>${esc(a.contract_id || "")}</b> 节点 <b>${esc(a.node_id || "")}</b>${a.file_name ? "，凭证 " + esc(a.file_name) : "（全部凭证）"}</div>`;
+  }
+  return `<pre class="ag-pre">${esc(JSON.stringify(a, null, 2))}</pre>`;
+}
+
+/* 给模型的上下文要先洗掉"界面已渲染/点卡片"这类句子：
+ * 本地历史里存着早期版本的错话，模型会照着模仿（2026-12-09 实测）。 */
+function agStripUiClaims(t) {
+  return String(t || "").split(/(?<=[。；！？\n])/).filter(s => !/(界面|页面|表格|卡片)/.test(s)).join("").trim();
+}
+
+/* 导出件下载卡：链接 2 小时有效、需登录，卡上直接写清 */
+function agFileCard(evt) {
+  const name = esc(evt.filename || "导出文件");
+  const meta = (evt.rows ? "共 " + evt.rows + " 条 · " : "") + "点这里下载，链接 2 小时内有效";
+  return `<a class="ag-file" href="${esc(evt.url)}" download>
+    <span class="ag-file-ico">↓</span>
+    <span class="ag-file-body"><b>${name}</b><span>${esc(meta)}</span></span></a>`;
+}
+
+function agStep(stepsEl, label, cls) {
+  const d = document.createElement("div");
+  d.className = "ag-step" + (cls ? " " + cls : "");
+  d.innerHTML = `<i class="ag-dot"></i><span>${esc(label)}</span>`;
+  stepsEl.appendChild(d);
+  return d;
+}
+
+async function sendAgent(text) {
+  addMsg("user", text);
+  chatHistPush("user", text);
+  const el = addMsg("assistant", "", true);
+  const body = el.querySelector(".body");
+  body.innerHTML = '<div class="ag-steps"></div><div class="ag-rows"></div><div class="ag-files"></div>'
+                 + '<div class="ag-text"></div><div class="ag-card-slot"></div>';
+  const stepsEl = body.querySelector(".ag-steps");
+  const rowsEl = body.querySelector(".ag-rows");
+  const filesEl = body.querySelector(".ag-files");
+  const textEl = body.querySelector(".ag-text");
+  const cardEl = body.querySelector(".ag-card-slot");
+  const t0 = Date.now();
+  agStep(stepsEl, "正在理解你的问题…", "live");
+
+  const finishSteps = (label) => {
+    const live = stepsEl.querySelector(".ag-step.live");
+    if (live) live.classList.remove("live");
+    agStep(stepsEl, label || ("完成 · " + ((Date.now() - t0) / 1000).toFixed(1) + " 秒"), "done");
+  };
+
+  try {
+    const resp = await fetch("/api/agent/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      // 2026-12-09：以前没传 history，导致"问池→答润达→它又问哪个区"（模型每轮失忆）。
+      // 智能体**固定走 DeepSeek**：它依赖原生工具调用（function calling），
+      // 而 WorkBuddy 连接器通道不支持 —— 用连接器时模型一次工具都不调，
+      // 却会答「文件已生成，点上面的卡片下载」（2026-12-09 用户实测，纯编造）。
+      body: JSON.stringify({ message: text, stream: true, provider: "deepseek",
+                             history: CHAT_HISTORY.slice(-12).map(m => (
+                               m.role === "assistant"
+                                 ? { role: m.role, content: agStripUiClaims(m.content) }
+                                 : m)) }),
+    });
+    if (!resp.ok) throw new Error("HTTP " + resp.status + (resp.status === 401 ? "（未登录或会话过期）" : ""));
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let evt; try { evt = JSON.parse(line); } catch (e) { continue; }
+        if (evt.type === "call") {
+          const live = stepsEl.querySelector(".ag-step.live");
+          if (live) { live.classList.remove("live"); live.classList.add("ok"); }
+          agStep(stepsEl, "调用「" + agToolName(evt.tool) + "」…", "live");
+        } else if (evt.type === "result") {
+          const live = stepsEl.querySelector(".ag-step.live");
+          if (live) {
+            live.classList.remove("live");
+            live.classList.add(evt.ok ? "ok" : "warn");
+            if (!evt.ok) live.querySelector("span").textContent += "（这一步没成功）";
+          }
+          if (evt.rows && evt.rows.length) {
+            rowsEl.innerHTML = agRowsTable(evt.rows, evt.total);
+            agBindLinks(rowsEl);
+          }
+        } else if (evt.type === "file") {
+          if (evt.url) filesEl.insertAdjacentHTML("beforeend", agFileCard(evt));
+        } else if (evt.type === "final") {
+          handleAgentFinal(evt.data || {}, el, stepsEl, textEl, cardEl, finishSteps, text);
+        }
+      }
+    }
+  } catch (e) {
+    finishSteps("中断");
+    textEl.innerHTML = `<div class="ag-err">出错了：${esc(e.message)}</div>`;
+    attachRetry(el, text);
+  }
+}
+
+function handleAgentFinal(d, el, stepsEl, textEl, cardEl, finishSteps, question) {
+  const th = el.querySelector(".thinking");
+  if (th) th.remove();
+  if (d.needs_confirmation) {
+    finishSteps("需要你确认");
+    textEl.innerHTML = (d.text && d.text.indexOf("属于不可逆操作") < 0)
+      ? mdToHtml(d.text) : "";
+    renderConfirmCard(cardEl, d);
+    return;
+  }
+  if (d.needs_choice) {
+    finishSteps("有多份匹配");
+    const items = (d.candidates || []).map(c =>
+      `<li><b>${esc(poolName(c.pool))}</b> · ${esc(c.contract_id)} · ${esc(c.name || "")}</li>`).join("");
+    textEl.innerHTML = `<div class="ag-say">这个编号在两个池里都有，请说明看哪一份：</div><ul class="ag-list">${items}</ul>`;
+    return;
+  }
+  if (d.ok) {
+    finishSteps();
+    textEl.innerHTML = mdToHtml(d.text || "（没有内容）");
+    attachCopyBtn(el, d.text || "");
+    chatHistPush("assistant", d.text || "");
+    // 同步进模型上下文（原来只写本地存储、没进 CHAT_HISTORY，等于下一轮还是失忆）
+    CHAT_HISTORY.push({ role: "assistant", content: d.text || "" });
+    clampAssistantBubble(el);
+  } else {
+    finishSteps("没完成");
+    textEl.innerHTML = `<div class="ag-err">${esc(d.error || "没得到结果")}</div>`;
+    attachRetry(el, question);
+  }
+}
+
+/* 确认卡：点「确认执行」由前端直接调接口；参数在服务端票据里，不回传也不经过模型 */
+function renderConfirmCard(cardEl, d) {
+  const tok = d.confirm_token || "";
+  const p = d.pending || {};
+  const _isDel = p.tool === "contract_delete";
+  cardEl.innerHTML =
+    `<div class="ag-card">
+       <div class="ag-card-hd">${_isDel ? "需要你确认后才会删除" : "需要你确认后才会执行" + (p.title ? "：" + esc(p.title) : "")}</div>
+       <div class="ag-card-bd">${agDescribePending(p)}</div>
+       <div class="ag-card-ft">
+         <button type="button" class="btn primary" data-act="ok">${_isDel ? "确认删除" : "确认执行"}</button>
+         <button type="button" class="btn" data-act="no">取消</button>
+         <span class="ag-ttl">5 分钟内有效</span>
+       </div>
+     </div>`;
+  const okBtn = cardEl.querySelector('[data-act="ok"]');
+  const noBtn = cardEl.querySelector('[data-act="no"]');
+  noBtn.addEventListener("click", () => {
+    cardEl.innerHTML = '<div class="ag-sub">已取消，没有改动任何数据。</div>';
+  });
+  okBtn.addEventListener("click", async () => {
+    okBtn.disabled = true; noBtn.disabled = true;
+    okBtn.textContent = "执行中…";
+    try {
+      const r = await api("/api/agent/confirm", { confirm_token: tok });
+      if (r && r.ok) {
+        const bad = ((r.verify || {}).checks || []).filter(c => !c.same);
+        cardEl.innerHTML = `<div class="ag-done">已执行${bad.length
+          ? "，但回读对不上：" + esc(bad.map(c => c.field).join("、"))
+          : "，并已回读核对"}</div>` + (r.note ? `<div class="ag-sub">${esc(r.note)}</div>` : "");
+        if (typeof loadOverview === "function") { try { loadOverview(); } catch (e) {} }
+      } else {
+        cardEl.innerHTML = `<div class="ag-err">没执行成功：${esc((r && r.error) || "未知原因")}</div>`;
+        okBtn.disabled = false; noBtn.disabled = false;
+        okBtn.textContent = "确认执行";
+      }
+    } catch (e) {
+      cardEl.innerHTML = `<div class="ag-err">执行失败：${esc(e.message)}</div>`;
+      okBtn.disabled = false; okBtn.textContent = "确认执行";
+    }
+  });
+}
+
+/* ---------------- Markdown 渲染（2026-12-09） ----------------
+ * 模型回答天生带 markdown（**加粗**、有序列表、表格）。原来直接 esc() 当纯文本显示，
+ * 用户看到的是满屏星号和井号（2026-12-09 截图实测）。
+ * 不引第三方库（要能离线部署），自己写一个够用的：**先整体转义、再按行解析**，
+ * 所以模型输出里的 <script> 不会被执行。
+ * 支持：标题 / 粗体 / 斜体 / 行内代码 / 代码块 / 有序无序列表 / 表格 / 引用 / 分隔线 / 链接。 */
+function mdInline(s) {
+  return s
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\((https?:[^\s)]+)\)/g,
+             '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+
+function mdToHtml(src) {
+  const lines = esc(String(src == null ? "" : src)).split(/\r?\n/);
+  const out = [];
+  let i = 0, list = null;
+  const closeList = () => {
+    if (!list) return;
+    out.push("<" + list.tag + ">" + list.items.map(x => "<li>" + x + "</li>").join("") + "</" + list.tag + ">");
+    list = null;
+  };
+  while (i < lines.length) {
+    const ln = lines[i];
+    if (/^```/.test(ln.trim())) {                       // 代码块
+      closeList(); i++;
+      const buf = [];
+      while (i < lines.length && !/^```/.test(lines[i].trim())) { buf.push(lines[i]); i++; }
+      i++;
+      out.push('<pre class="md-pre"><code>' + buf.join("\n") + "</code></pre>");
+      continue;
+    }
+    // 表格：当前行有竖线，且下一行是 |---|---| 这种分隔行
+    if (/\|/.test(ln) && i + 1 < lines.length &&
+        /^\s*\|?[\s:-]*\|[\s:|-]*$/.test(lines[i + 1]) && /-/.test(lines[i + 1])) {
+      closeList();
+      const cells = r => r.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map(c => c.trim());
+      const head = cells(ln);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && /\|/.test(lines[i]) && lines[i].trim()) { rows.push(cells(lines[i])); i++; }
+      out.push('<div class="md-tbl-wrap"><table class="md-tbl"><thead><tr>' +
+        head.map(h => "<th>" + h + "</th>").join("") + "</tr></thead><tbody>" +
+        rows.map(r => "<tr>" + r.map(c => "<td>" + c + "</td>").join("") + "</tr>").join("") +
+        "</tbody></table></div>");
+      continue;
+    }
+    const h = ln.match(/^(#{1,4})\s+(.*)$/);
+    if (h) {
+      closeList();
+      const lv = Math.min(h[1].length + 2, 6);
+      out.push("<h" + lv + ' class="md-h">' + mdInline(h[2]) + "</h" + lv + ">");
+      i++; continue;
+    }
+    const ul = ln.match(/^\s*[-*+]\s+(.*)$/);
+    if (ul) {
+      if (!list || list.tag !== "ul") { closeList(); list = { tag: "ul", items: [] }; }
+      list.items.push(mdInline(ul[1])); i++; continue;
+    }
+    const ol = ln.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ol) {
+      if (!list || list.tag !== "ol") { closeList(); list = { tag: "ol", items: [] }; }
+      list.items.push(mdInline(ol[1])); i++; continue;
+    }
+    // 注意：整段已先 esc()，所以行首的 `>` 已变成 `&gt;` —— 两种都要认
+    if (/^\s*(?:&gt;|>)\s?/.test(ln)) {
+      closeList();
+      out.push("<blockquote>" + mdInline(ln.replace(/^\s*(?:&gt;|>)\s?/, "")) + "</blockquote>");
+      i++; continue;
+    }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(ln)) { closeList(); out.push('<hr class="md-hr">'); i++; continue; }
+    if (!ln.trim()) { closeList(); i++; continue; }
+    closeList(); out.push('<p class="md-p">' + mdInline(ln) + "</p>"); i++;
+  }
+  closeList();
+  return '<div class="md">' + out.join("") + "</div>";
+}
+
+/* 复制：局域网走 http 时 navigator.clipboard 可能不可用，退回到 execCommand */
+async function copyText(t) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(t);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = t;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch (e) { return false; }
+}
+
+/* 每条回答底部挂「复制」——复制的是 markdown 原文，粘到文档里还是带格式的 */
+function attachCopyBtn(msgEl, md) {
+  const bubble = msgEl && msgEl.querySelector(".bubble");
+  if (!bubble || !md) return;
+  const bar = document.createElement("div");
+  bar.className = "msg-acts";
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "msg-copy";
+  b.textContent = "复制";
+  b.title = "复制这段回答的 Markdown 原文";
+  b.addEventListener("click", async () => {
+    const ok = await copyText(md);
+    b.textContent = ok ? "已复制" : "复制失败";
+    setTimeout(() => { b.textContent = "复制"; }, 1500);
+  });
+  bar.appendChild(b);
+  bubble.appendChild(bar);
+}
+
+/* ---------------- 工具结果 → 真表格（2026-12-09 P1） ----------------
+ * 不渲染模型那段 markdown 里的表：模型可能漏行、改数、或者只用文字描述。
+ * 这里画的是**工具真实返回**的行，点编号直接跳台账（`gotoLedgerContract`）。
+ * 列名从 `COL` 取（列定义单源），取不到的才写死，避免这里变成第二套列定义。 */
+let _agCols = null;
+function agCols() {
+  if (_agCols) return _agCols;
+  const amtKey = Object.keys(COL).find(k => COL[k] && COL[k].key === "amount");
+  _agCols = [
+    { k: "cid", label: (COL.cid && COL.cid.label) || "合同编号" },
+    { k: "name", label: (COL.name && COL.name.label) || "项目名称" },
+    { k: "cp", label: (COL.owner && COL.owner.label) || "业主单位" },
+    { k: "amt", label: amtKey ? COL[amtKey].label : "实际合同额", num: true },
+    { k: "prog", label: "项目进度" },
+  ];
+  return _agCols;
+}
+
+function agMoney(v) {
+  const n = Number(String(v == null ? "" : v).replace(/,/g, ""));
+  return isFinite(n) && String(v).trim() !== ""
+    ? n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : (v || "");
+}
+
+function agRowsTable(rows, total) {
+  const cols = agCols();
+  const th = cols.map(c => `<th${c.num ? ' class="num"' : ""}>${esc(c.label)}</th>`).join("");
+  const body = rows.map(r => {
+    const tds = cols.map(c => {
+      if (c.k === "cid") {
+        return `<td><a href="javascript:void 0" class="ag-link" data-ref="${esc(r.ref)}" ` +
+               `data-cid="${esc(r.cid)}" data-name="${esc(r.name)}">${esc(r.cid)}</a></td>`;
+      }
+      if (c.k === "amt") return `<td class="num">${esc(agMoney(r.amt))}</td>`;
+      return `<td>${esc(r[c.k] || "")}</td>`;
+    }).join("");
+    return `<tr>${tds}</tr>`;
+  }).join("");
+  const more = (total && Number(total) > rows.length)
+    ? `<div class="ag-sub">共 ${esc(String(total))} 条，这里显示前 ${rows.length} 条；要看全部请去台账按条件筛选。</div>`
+    : "";
+  return `<div class="md-tbl-wrap"><table class="md-tbl ag-tbl"><thead><tr>${th}</tr></thead>` +
+         `<tbody>${body}</tbody></table></div>${more}`;
+}
+
+/* 点表格里的合同编号 → 跳台账并定位（与首页同一入口，铁律 32） */
+function agBindLinks(root) {
+  root.querySelectorAll(".ag-link").forEach(a => a.addEventListener("click", () => {
+    gotoLedgerContract(a.dataset.cid, a.dataset.ref, a.dataset.name);
+  }));
+}
+
+/* ---------------- 对话历史（2026-12-09 P1） ----------------
+ * 只存本地（localStorage），按账号分开：换个人登录看不到别人的对话。
+ * 不建库、不上云 —— 里面可能有合同名和金额，存浏览器已经够用，也够私。
+ * 上限 60 条，超出从头部丢；`CHAT_HISTORY`（发给模型的上下文）只取最近 6 轮。 */
+const CHAT_HIST_MAX = 60;
+function chatHistKey() { return "htcs.chat.v1." + (window.MY_UID || "anon"); }
+function chatHistLoad() {
+  try { return JSON.parse(localStorage.getItem(chatHistKey()) || "[]") || []; } catch (e) { return []; }
+}
+function chatHistPush(role, content) {
+  if (!content) return;
+  const arr = chatHistLoad();
+  arr.push({ r: role, c: String(content), t: Date.now() });
+  try { localStorage.setItem(chatHistKey(), JSON.stringify(arr.slice(-CHAT_HIST_MAX))); } catch (e) {}
+}
+function chatHistClear() {
+  try { localStorage.removeItem(chatHistKey()); } catch (e) {}
+}
+
+/* 把历史画回对话区，并把最近 6 轮塞进 CHAT_HISTORY（模型上下文） */
+function renderChatHistory() {
+  const arr = chatHistLoad();
+  if (!arr.length) return;
+  arr.forEach(m => {
+    if (m.r === "user") { addMsg("user", m.c); return; }
+    const el = addMsg("assistant", "", false);
+    el.querySelector(".body").innerHTML = mdToHtml(m.c);
+    attachCopyBtn(el, m.c);
+    clampAssistantBubble(el);
+  });
+  CHAT_HISTORY = arr.slice(-12).map(m => ({ role: m.r === "user" ? "user" : "assistant", content: m.c }));
+}
+
 let CHAT_HISTORY = [];
 // 对话选项状态：合同上下文 / 片段检索 / 模型通道 / 类型（由底部工具按钮的二级菜单维护）
 // ⚠️ 原 sanitize（输入框脱敏开关）已随脱敏功能一并删除（2026-10-16）。
@@ -1113,7 +1623,9 @@ let CHAT_HISTORY = [];
 //   结果直接落在对话区）。
 // ⚠️ 键名仍用 "ai"/"kb"（内部标识不对外），界面文案＝智能模式 / 知识库查询。
 // 2026-11-13：去掉 contract —— AI 不再接受前端指定的"上下文合同"，改由服务端按问题自动识别。
-let CHAT_STATE = { kb: "1", provider: "deepseek", mode: "ai" };
+// 2026-12-09 用户口径：默认「智能体」。原因不是赶时髦 —— 用户问「帮我新建一个合同」时，
+// 智能模式没有工具，只能把人挡在门外让他去网页填表；默认智能体才符合"助手能干活"的预期。
+let CHAT_STATE = { kb: "1", provider: "deepseek", mode: "agent" };
 
 /* 二级菜单数据源与渲染 */
 // 2026-11-13：CONTRACT_NONE 随「上下文」一起删除（AI 改由服务端按问题自动识别合同）。
@@ -1121,15 +1633,20 @@ const KB_OPTIONS = [
   { value: "1", name: "知识库检索", sub: "催收 模板/法条/文书模板" },
   { value: "0", name: "关闭片段检索", sub: "不注入向量检索片段" },
 ];
+// 2026-12-09 用户口径：WorkBuddy **不是强依赖**（客户多数直接用 /agent），
+// 所以它只是可选外挂，且**不支持工具调用** —— 智能体模式下不提供这个选项。
 const PROVIDER_OPTIONS = [
-  { value: "deepseek", name: "DeepSeek 云端（默认）", sub: "云端直连 · OpenAI 兼容协议" },
-  { value: "workbuddy", name: "WorkBuddy 连接器", sub: "自定义连接器 · 失败自动降级 DeepSeek" },
+  { value: "deepseek", name: "DeepSeek 云端（默认）", sub: "云端直连 · 支持工具调用" },
+  { value: "workbuddy", name: "WorkBuddy 连接器（可选）", sub: "需自配连接器 · 不支持工具调用，只能问答" },
 ];
 // 类型：「智能模式」（默认）/「知识库查询」 —— 与「片段检索」开关是两回事：
 // 后者只是给 AI 的提问**附带**检索片段，前者是把输入框内容**整句当作检索词**去查原文（不调用模型）。
 const MODE_OPTIONS = [
   { value: "ai", name: "智能模式（默认）", sub: "调 DeepSeek API 问答：结合上方选项与台账切片作答" },
   { value: "kb", name: "知识库查询", sub: "查原文：输入框内容当检索词，结果直接落在对话区" },
+  // 2026-12-09 智能体（P0）：不再"让模型凭上下文猜"，而是通过工具真的去查/去改。
+  // 写操作一律先出确认卡，点「确认执行」才落库（/api/agent/confirm，不经模型）。
+  { value: "agent", name: "智能体", sub: "自己查台账、按需调接口；改数据前要你点头" },
 ];
 /* ---------------- 池列表（必须声明在文件上部） ----------------
  * 2026-11-27：四个 `let` 原来在文件下半部「池」那一节，移到此处。
@@ -1272,7 +1789,7 @@ document.addEventListener("menu-select", e => {
   const { id, value } = e.detail;
   if (id === "#tool-kb-menu") { CHAT_STATE.kb = value; renderKbMenu(); }
   else if (id === "#tool-provider-menu") { CHAT_STATE.provider = value; renderProviderMenu(); }
-  else if (id === "#tool-mode-menu") { CHAT_STATE.mode = value; renderModeMenu(); applyChatModeHint(); }
+  else if (id === "#tool-mode-menu") { CHAT_STATE.mode = value; renderModeMenu(); applyChatModeHint(true); }
   else if (id === "#wb-scope-menu" || id === "#dash-scope-menu") {
     SCOPE_STATE = value; renderScopeMenu();
     // 首页 KPI + 合同概况 + 驾驶舱都随口径重算（默认合算）
@@ -1332,14 +1849,20 @@ $("#chat-input").addEventListener("keydown", e => {
 /* 「类型」切换后的即时反馈（2026-10-19 第三十三轮）：改输入框占位符 + 切到「知识库查询」时给一句提示，
  * 让用户一眼知道「现在按发送＝去查知识库原文，不是问模型」。
  * mode="ai" 时不动占位符之外的东西（其他工具按钮照旧生效）。 */
-function applyChatModeHint() {
+function applyChatModeHint(announce) {
   const ta = $("#chat-input");
   if (!ta) return;
   const kbMode = CHAT_STATE.mode === "kb";
+  const agMode = CHAT_STATE.mode === "agent";
   ta.placeholder = kbMode
     ? "输入检索词，Enter＝查知识库原文（结果直接显示在对话区）"
-    : "输入催收/合同问题，Enter 发送，Shift+Enter 换行";
+    : agMode
+      ? "直接说要做什么，如「龙岗片区有多少份合同」「把 001 的甲方改成…」"
+      : "输入催收/合同问题，Enter 发送，Shift+Enter 换行";
+  // 只在用户**主动切换**时提示；页面初始化调用不该弹 toast。
+  if (!announce) return;
   if (kbMode) toast("类型：知识库查询 —— 输入框内容将作为检索词查本地知识库", "ok");
+  if (agMode) toast("类型：智能体 —— 会真的查台账、按需改数据；改动前要你确认", "ok");
 }
 
 /* 2026-11-13 用户口径：首页「合同概况」点行不再载入对话上下文（该功能已整体移除）。 */
@@ -3880,6 +4403,9 @@ function aiBind() {
   });
   const min = $("#ai-min");
   if (min) min.addEventListener("click", function (e) { e.stopPropagation(); aiOpen(false); });
+  // 全屏＝打开独立智能体页（2026-12-09）：客户多数直接用那个页面，这里给个入口
+  const full = $("#ai-full");
+  if (full) full.addEventListener("click", function (e) { e.stopPropagation(); window.open("/agent", "_blank"); });
   // Alt+A 开合（不抢输入框里的按键）
   document.addEventListener("keydown", function (e) {
     if (e.altKey && (e.key === "a" || e.key === "A")) {
@@ -4590,6 +5116,122 @@ async function locateContractRow(pool, cid, ref) {
  * 用户原来的台账状态不被破坏。
  * 池的判断优先用内部 id（两池编号会重，id 全局唯一）；今日待办的行只有编号，退化为按编号找。
  */
+/* ================= 删除合同（2026-12-09） =================
+ * 系统此前没有删除入口（只能进库删）。这里做成正式按钮：检索 → 选中 → 二次确认 → 调接口。
+ * 数据源与「台账修改」同一份（edSearchList/edSearchNorm），不另建一套检索规则。
+ * 有收款的合同后端会拒绝，前端在这里先把"会连带删掉什么"说清楚。 */
+let DEL_PICK = null;          // 当前选中的合同对象
+
+function delPool() { return ($("#del-pool") || {}).value || LG_SCOPE || "ledger"; }
+function delList() { return delPool() === "main" ? POOL_CONTRACTS : CONTRACTS; }
+
+function delReset() {
+  DEL_PICK = null;
+  if ($("#del-search-q")) $("#del-search-q").value = "";
+  if ($("#del-target")) $("#del-target").innerHTML = "还没有选中合同";
+  if ($("#del-actions")) $("#del-actions").hidden = true;
+  if ($("#del-confirm")) { $("#del-confirm").hidden = true; $("#del-confirm").innerHTML = ""; }
+  delRenderMenu();
+}
+
+function delRenderMenu() {
+  const box = $("#del-search-menu");
+  if (!box) return;
+  const q = String(($("#del-search-q") || {}).value || "").trim();
+  const by = ($("#del-search-by") || {}).value || "name";
+  if (!q) { box.hidden = true; return; }
+  const key = edSearchNorm(q);
+  const hits = (delList() || []).filter(c => {
+    const f = by === "cid" ? String(c.contract_id || "") : String(c.name || "");
+    return edSearchNorm(f).indexOf(key) >= 0;
+  }).sort((a, b) => {
+    // 编号/名称完全相等的排最前：输 "003" 时别让 CY-JL-2020-003 顶在 003 前面
+    const ea = edSearchNorm(String(by === "cid" ? a.contract_id : a.name) || "");
+    const eb = edSearchNorm(String(by === "cid" ? b.contract_id : b.name) || "");
+    return (ea === key ? 0 : 1) - (eb === key ? 0 : 1);
+  }).slice(0, 20);
+  $("#del-search-tip").textContent = hits.length ? `匹配 ${hits.length} 份` : "没有匹配的合同";
+  if (!hits.length) { box.hidden = true; return; }
+  box.innerHTML = hits.map((c, i) =>
+    `<div class="combo-item" data-del-i="${i}">`
+    + `<b>${esc(c.contract_id || "")}</b> · ${esc(c.name || "")}`
+    + `<span class="muted">（${esc(c.counterparty || "")}）</span></div>`).join("");
+  box.hidden = false;
+  box.querySelectorAll("[data-del-i]").forEach(el => el.addEventListener("mousedown", (ev) => {
+    ev.preventDefault();
+    delPick(hits[Number(el.dataset.delI)]);
+  }));
+}
+
+function delPick(c) {
+  DEL_PICK = c;
+  const box = $("#del-search-menu");
+  if (box) box.hidden = true;
+  const amt = Number(String(c.amount || "").replace(/,/g, ""));
+  $("#del-target").innerHTML =
+    `<b>${esc(c.contract_id || "")}</b> · ${esc(c.name || "")}`
+    + `<br><span class="muted">业主 ${esc(c.counterparty || "—")} · 区 ${esc(c.district || "—")}`
+    + ` · 实际合同额 ${isFinite(amt) ? amt.toLocaleString("zh-CN", { minimumFractionDigits: 2 }) : "—"} 元`
+    + ` · ${esc(c.overdue_status || "")}</span>`;
+  $("#del-actions").hidden = false;
+  $("#del-confirm").hidden = true;
+}
+
+async function delOpen() {
+  lgSyncModalPool("#del-pool");
+  delReset();
+  lgModalOpen("#del-card", "删除合同");
+  await new Promise(r => setTimeout(r, 120));
+  const q = $("#del-search-q");
+  if (q) q.focus();
+}
+
+/* 二次确认：把"会删掉什么"摆出来，用户点"确认删除"才调接口 */
+async function delAsk() {
+  if (!DEL_PICK) return;
+  const c = DEL_PICK;
+  const box = $("#del-confirm");
+  box.hidden = false;
+  // 不另发一次详情请求：节点/收款的准确条数删完由接口回（toast 里报），
+  // 这里只把"会连带删掉什么"讲清楚，避免为了显示数字再拼一套查询参数。
+  box.innerHTML =
+    `<div class="card" style="border-color:#e6b8b3;background:#fff8f7;margin:10px 0 0">`
+    + `<div style="font-weight:600;color:#c0392b;margin-bottom:6px">确认删除这一份？删掉就恢复不了</div>`
+    + `<div><b>${esc(c.contract_id || "")}</b> · ${esc(c.name || "")}</div>`
+    + `<div class="muted">会同时删掉它的<b>应收节点</b>与<b>收款明细</b>，不可恢复。`
+    + `已经登记过收款的合同，后端会拒绝删除（财务流水不能随手抹）。</div>`
+    + `<div class="row" style="margin-top:10px">`
+    + `<button class="btn" id="del-do" type="button" style="color:#fff;background:#c0392b;border-color:#c0392b">确认删除</button>`
+    + `<button class="btn" id="del-cancel" type="button">取消</button></div></div>`;
+  $("#del-cancel").addEventListener("click", () => { box.hidden = true; box.innerHTML = ""; });
+  $("#del-do").addEventListener("click", async () => {
+    const btn = $("#del-do");
+    btn.disabled = true; btn.textContent = "删除中…";
+    try {
+      const r = await api("/api/contract_delete",
+                          { pool: delPool(), contract_id: c.contract_id, ref: c.id });
+      if (!r || !r.ok) throw new Error((r && r.error) || "删除失败");
+      toast(`已删除 ${c.contract_id || ""}（节点 ${r.nodes_deleted || 0} 个、收款 ${r.payments_deleted || 0} 笔）`);
+      /* 2026-12-09 用户口径：删完要自动刷新 —— 原来连续删时，刚删的那条还留在检索候选/列表里，
+       * 只有手动 F5 才消失。这里三件事一起做：①两个池的前端缓存里摘掉这一条；
+       * ②重置删除卡片（检索框/目标/确认区）；③台账重拉 + 首页重载（KPI 与合同清单）。 */
+      try {
+        [CONTRACTS, POOL_CONTRACTS].forEach(function (arr) {
+          const i = (arr || []).findIndex(function (x) { return String(x.id) === String(c.id); });
+          if (i >= 0) arr.splice(i, 1);
+        });
+      } catch (e) {}
+      delReset();
+      lgModalClose();
+      await lgSwitchScope(delPool());
+      try { await loadOverview(); } catch (e) {}
+    } catch (e) {
+      btn.disabled = false; btn.textContent = "确认删除";
+      toast(String(e.message || e), "err");
+    }
+  });
+}
+
 async function gotoLedgerContract(cid, ref, name) {
   // 2026-12-02：用户口径「点编号跳去台账」= 结束上一处选中，这里统一清掉
   rowHlClearAll();
@@ -6440,7 +7082,7 @@ function lgApplyScope() {
   const sel = $("#lg-scope");
   if (sel && sel.value !== key) sel.value = key;
   // 三个弹窗：池值跟着走 + 把「选择池」那一栏藏掉（用户不用再选一次）
-  ["#imp-pool", "#ct-pool", "#ed-pool"].forEach(function (s) {
+  ["#imp-pool", "#ct-pool", "#ed-pool", "#del-pool"].forEach(function (s) {
     const el = $(s);
     if (!el) return;
     if (el.value !== key && el.querySelector('option[value="' + key + '"]')) el.value = key;
@@ -6953,6 +7595,23 @@ let CT_SPECS = [];      // 导入表全量表头规格
 // 2026-11-23：片区改为**动态字典** —— 候选值来自合同数据里出现过的值（后端 `_zone_values()`
 // 实时算），所以首屏不再内置固定 8 项。空数组就是"还没有任何片区"。
 let ZONES_LIST = [];
+// 省 / 市 / 区 的候选（2026-12-09）：与片区同款可填下拉，候选来自已有合同，
+// 输入新值也不算错 —— 这三列本来就是自由文本，导入时也不做校验。
+let PROV_LIST = [], CITY_LIST = [], DIST_LIST = [];
+/* 从当前已加载的合同里收一遍省市区取值。去空、去重、按拼音/字面排序。 */
+function refreshGeoLists() {
+  const pick = (k) => {
+    const set = new Set();
+    [].concat(CONTRACTS || [], POOL_CONTRACTS || []).forEach(c => {
+      const v = String((c || {})[k] || "").trim();
+      if (v) set.add(v);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "zh"));
+  };
+  PROV_LIST = pick("province");
+  CITY_LIST = pick("city");
+  DIST_LIST = pick("district");
+}
 let CT_VALUES = {};     // 各栏当前输入值
 
 /* ================= 片区选择器（2026-11-23） =================
@@ -6961,6 +7620,31 @@ let CT_VALUES = {};     // 各栏当前输入值
  * 列表顶部还能直接输入新片区（片区是动态字典，输入即新建）。
  * 单选（新增登记 / 台账修改）与多选（设置页账号片区）共用同一套 DOM + 事件委托。
  */
+/* 通用版（2026-12-09）：省 / 市 / 区 / 片区都用同一套交互 ——
+ * 按钮常显当前值，点开是完整候选，顶部可直接输入新值（回车即新建）。
+ * 片区是动态字典，省市区同理：候选来自已有数据，输入新值不算错。 */
+function comboPickerHtml(opts) {
+  const o = opts || {};
+  const v = String(o.value || "");
+  const list = (o.list || []).slice();
+  if (v && list.indexOf(v) < 0) list.unshift(v);
+  const empty = o.emptyLabel == null ? "（留空）" : o.emptyLabel;
+  return `<div class="zp" data-zp="1" data-zp-attr="${esc(o.attr || "zone")}"`
+    + ` data-zp-empty="${esc(empty)}">`
+    + `<button type="button" class="zp-btn" data-zp-btn aria-expanded="false">`
+    + `<span data-zp-text>${esc(v || empty)}</span><i class="zp-ar">▾</i></button>`
+    + `<div class="zp-pop" data-zp-pop hidden>`
+    + `<input type="search" class="zp-new" data-zp-new autocomplete="off"`
+    + ` placeholder="${esc(o.placeholder || "输入新值，回车新建")}">`
+    + `<div class="zp-list" data-zp-list>`
+    + `<button type="button" class="zp-item" data-zp-val="">${esc(empty)}</button>`
+    + list.map(z => `<button type="button" class="zp-item" data-zp-val="${esc(z)}">${esc(z)}</button>`).join("")
+    + `</div></div>`
+    + `<input type="hidden" id="${esc(o.id || "")}" ${esc(o.attr || "zone")}-field="${esc(o.key || "zone")}"`
+    + ` value="${esc(v)}">`
+    + `</div>`;
+}
+
 function zonePickerHtml(domId, value, dataAttr, extraAttr) {
   const v = String(value || "");
   const list = ZONES_LIST.slice();
@@ -7063,7 +7747,9 @@ function zpSyncText(zp) {
     return;
   }
   const hidden = zp.querySelector("input[type=hidden]");
-  txt.textContent = (hidden && hidden.value) || "（无片区）";
+  // 空值文案跟着各自的下拉走（2026-12-09）：片区是「（无片区）」，省/市/区 是「（留空）」。
+  // 原来这里写死「（无片区）」，省和市也跟着显示"无片区"，语义是错的。
+  txt.textContent = (hidden && hidden.value) || zp.dataset.zpEmpty || "（无片区）";
 }
 
 /* 按隐藏 checkbox 重刷多选面板的勾选样式 + 按钮文字。
@@ -7208,6 +7894,17 @@ function ctAttachHtml(f) {
     + '</div>';
 }
 
+/* 一栏是不是省/市/区：先认 std，再认表头文字（动态列只有表头可用） */
+function geoKindOf(f) {
+  const std = String((f && f.std) || "").trim();
+  if (std === "province" || std === "city" || std === "district") return std;
+  const lab = String((f && f.label) || "").trim();
+  if (lab === "省" || lab === "省份") return "province";
+  if (lab === "市" || lab === "城市") return "city";
+  if (lab === "区" || lab === "区县") return "district";
+  return "";
+}
+
 function ctFieldHtml(f) {
   // 2026-11-06 用户口径：「所有栏都不是必填项」—— 连名称也不标星号了。
   // 名称留空时服务端会自动命名成「未登记-<编号>」，不会出现空标题行。
@@ -7224,6 +7921,19 @@ function ctFieldHtml(f) {
   if (f.key === "zone") {
     return `<div class="field"><label class="f">${esc(f.label)}${req}</label>`
       + zonePickerHtml("ct-in-zone", "", "data-ct-field")
+      + `</div>`;
+  }
+  // 2026-12-09：省 / 市 / 区 改成与片区同款的可填下拉（候选来自已有数据，也能直接输入新值）。
+  // ⚠️ 这三栏在本池是**动态列**（key 是 x6/x7/x8，std 为空），只能按表头文字认，
+  // 按 key 或 std 匹配都会漏掉（实测第一版就是因此一个下拉都没出来）。
+  const _geo = geoKindOf(f);
+  if (_geo) {
+    const cfg = { province: [PROV_LIST, "输入新省份，回车新建"],
+                  city: [CITY_LIST, "输入新城市，回车新建"],
+                  district: [DIST_LIST, "输入新区，回车新建"] }[_geo];
+    return `<div class="field"><label class="f">${esc(f.label)}${req}</label>`
+      + comboPickerHtml({ id: "ct-in-" + f.key, key: f.key, attr: "data-ct-field",
+                          value: "", list: cfg[0], placeholder: cfg[1], emptyLabel: "（留空）" })
       + `</div>`;
   }
   const ph = {
@@ -7303,7 +8013,19 @@ function ctSpecsForPool(pool) {
   // 再拿 POOL_EXT_COLS[pool].contracts 去补 —— 那个源在库模式下读池根、恒为空，
   // 于是 47 栏只剩 11 个标准列。后端 /api/import_fields 现在已经按池/库返回完整栏位
   //（标准列 + 动态列，按源表原序），这里直接用，不再二次拆分。
-  return (CT_SPECS || []).filter(f => f.editable !== false);
+  // 2026-12-09 用户口径：登记卡**不再开放「所属片区」** —— 片区＝区，只留「区」一栏。
+  // 后端 zone 字段仍在（权限按它过滤），提交时由「区」自动补齐，见 ctCollect。
+  const specs = (CT_SPECS || []).filter(f => f.editable !== false
+    && f.key !== "zone" && String(f.std || "") !== "zone"
+    && String(f.label || "").trim() !== "所属片区");
+  /* 2026-12-09 用户口径（截图）：晨越池新增登记报「请先选择所属片区」，可表单里根本没有这一栏
+   * —— 晨越池的源表头里没有「区」列，district 不在 specs 里，zone 就永远补不出来。
+   * 所以这里兜底：**任何池只要没有「区」栏，就强制补一栏「区」**（可填下拉，能选也能新建）。
+   * 提交时 ctCollect 会把它的值同时写进 zone（片区＝区，一对一），后端校验就过了。 */
+  if (!specs.some(function (f) { return geoKindOf(f) === "district"; })) {
+    specs.unshift({ key: "__district", label: "区", kind: "list", std: "district" });
+  }
+  return specs;
 }
 
 /* 2026-10-23 用户口径（第二次纠正，覆盖同日早些时候的硬编码白名单）：
@@ -7315,6 +8037,8 @@ function ctSpecsForPool(pool) {
 function renderCtFields(keepVal) {
   const box = $("#ct-fields");
   if (!box) return;
+  const keep = keepVal || {};               // 无参调用也不炸（切池/重绘都可能不传）
+  try { refreshGeoLists(); } catch (e) {}   // 省市区候选跟着数据走
   CT_ACTIVE_SPECS = ctSpecsForPool(ctPoolNow());
   // 纯映射：本池导入表头映射到什么就出什么；没导入 = 空（不做全量兜底）
   box.innerHTML = CT_ACTIVE_SPECS.length
@@ -7324,7 +8048,7 @@ function renderCtFields(keepVal) {
   // 回填保留值（切池时不丢用户已敲的字；对方池没有的栏自然丢弃）
   CT_ACTIVE_SPECS.forEach(f => {
     const el = $(`#ct-in-${f.key}`);
-    if (el && keepVal[f.key] != null) el.value = keepVal[f.key];
+    if (el && keep[f.key] != null) el.value = keep[f.key];
   });
   // 片区是隐藏 input + 按钮显字，改 value 后要把按钮文字一起刷新，否则显示还是「无片区」。
   box.querySelectorAll("[data-zp]").forEach(zpSyncText);
@@ -7341,8 +8065,38 @@ function ctCollect() {
     const el = $(`#ct-in-${f.key}`);
     out[f.key] = el ? String(el.value || "").trim() : "";
   });
+  // 2026-12-09：登记卡不开放「所属片区」，但它仍是权限过滤的字段 ——
+  // 统一由「区」补齐（片区＝区，一对一）。留空就是无片区，与旧口径一致。
+  // 「区」在不同池可能是动态列（x8），所以按 geoKindOf 找，不写死 key。
+  const dSpec = CT_ACTIVE_SPECS.find(f => geoKindOf(f) === "district");
+  const dVal = dSpec ? String(out[dSpec.key] || "").trim() : "";
+  if (dVal) {
+    if (!String(out.district || "").trim()) out.district = dVal;   // 区列本身也补上
+    if (!String(out.zone || "").trim()) out.zone = dVal;           // 片区＝区，权限字段跟着走
+  }
+  delete out.__district;      // 虚拟栏只是界面占位，不往后端传
   return out;
 }
+
+/* 删除卡：输入即检索（沿用台账修改那套归一化，别另起一套） */
+(function bindDelSearch() {
+  const q = $("#del-search-q");
+  if (!q) return;
+  q.addEventListener("input", delRenderMenu);
+  q.addEventListener("focus", delRenderMenu);
+  q.addEventListener("keydown", (e) => { if (e.key === "Escape") delRenderMenu(); });
+  const ask = $("#del-ask");
+  if (ask) ask.addEventListener("click", delAsk);
+  const by = $("#del-search-by");
+  if (by) by.addEventListener("change", () => {
+    q.placeholder = by.value === "cid" ? "输入档案编号…" : "输入项目名称关键字…";
+    delRenderMenu();
+  });
+  document.addEventListener("click", (e) => {
+    const box = $("#del-search-menu");
+    if (box && !box.hidden && !e.target.closest("#del-srch-wrap")) box.hidden = true;
+  });
+})();
 
 $("#ct-submit").addEventListener("click", async () => {
   const pool = ($("#ct-pool") || {}).value || "ledger";   // 选择池：任意池
@@ -9790,7 +10544,61 @@ loadPools().then(function () {
   lgFillScope();          // 「当前池」选择项（2026-11-30）
   lgApplyScope();         // 默认只展示第一个池
 }).catch(function () {});
-applyChatModeHint();    // 按当前回答方式设定输入框占位符（默认 AI回答）
+applyChatModeHint();    // 按当前回答方式设定输入框占位符（默认智能体）
+
+/* 从智能体独立页（/agent）点合同编号过来：/?open=编号&ref=内部id&name=项目名
+ * 直接定位到台账那一行并闪亮。地址栏立刻清干净，免得刷新又跳一次。 */
+(function openFromQuery() {
+  let q;
+  try { q = new URLSearchParams(location.search); } catch (e) { return; }
+  const cid = q.get("open");
+  if (!cid) return;
+  const ref = q.get("ref") || "";
+  const name = q.get("name") || "";
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  // 等首屏数据落地（CONTRACTS 为空时定位不到）
+  let tries = 0;
+  const go = () => {
+    if (typeof gotoLedgerContract !== "function") return;
+    if ((typeof CONTRACTS === "undefined" || !CONTRACTS.length) && tries++ < 30) {
+      setTimeout(go, 200); return;
+    }
+    gotoLedgerContract(cid, ref, name);
+  };
+  setTimeout(go, 300);
+})();
+
+/* 对话历史：恢复上次的对话 + 加一个「清空」（2026-12-09 P1）
+ * 历史存在 localStorage，按账号分键；这里等 /api/me 拿到 MY_UID 之后再画，
+ * 否则会用 anon 的键读到别人的对话。*/
+(function initChatHistory() {
+  const send = document.getElementById("chat-send");
+  if (send && !document.getElementById("chat-clear")) {
+    const b = document.createElement("button");
+    b.className = "btn";
+    b.id = "chat-clear";
+    b.type = "button";
+    b.textContent = "清空";
+    b.title = "清空当前对话（含本地保存的历史）";
+    b.style.marginRight = "6px";
+    b.addEventListener("click", () => {
+      if (!window.confirm("清空当前对话？本地保存的历史也会一起删掉。")) return;
+      chatHistClear();
+      CHAT_HISTORY = [];
+      const log = document.getElementById("chat-log");
+      if (log) log.innerHTML = "";
+      toast("对话已清空");
+    });
+    send.parentNode.insertBefore(b, send);
+  }
+  // MY_UID 由 /api/me 异步设置；轮询几次等它就位后再恢复历史
+  let n = 0;
+  const tick = () => {
+    if (window.MY_UID || n++ > 20) { renderChatHistory(); return; }
+    setTimeout(tick, 150);
+  };
+  tick();
+})();
 renderDraftEmpty();     // 文书起草：先摆出草稿框外壳与右上角「模板说明」按钮
 ctBoot();               // 「新增合同登记」卡：按导入表全量表头渲染（2026-10-17）
 
@@ -10422,6 +11230,8 @@ function backendStaleBanner(msg) {
       // 2026-11-13：当前角色存成全局，发通知弹窗据此决定「超级管理员」这一项显不显示
       // （只有企管 / 公司领导能向超管发，经营部及以下不给勾）。
       window.MY_ROLE = u.role || "";
+      // 2026-12-09：对话历史按账号分开存（localStorage），所以要知道当前是谁。
+      window.MY_UID = u.user_id || u.account || "";
       // 2026-11-13 方案 B：只读白名单以后端下发的为准（单一真相源），
       // 前端只保留登录/退出这两个必须始终放行的。
       if (d.caps && Array.isArray(d.caps.readonly_allow)) {
@@ -11197,6 +12007,12 @@ document.addEventListener("click", function (e) {
   // 2026-11-30：三个弹窗的池＝台账页「当前池」，打开前对齐一次（用户不用再选池）
   if (t.closest("#lg-open-imp")) { lgSyncModalPool("#imp-pool"); lgModalOpen("#imp-card", "导入数据"); return; }
   if (t.closest("#lg-open-ct")) { lgSyncModalPool("#ct-pool"); lgModalOpen("#ct-card", "新增合同登记"); return; }
+  // 删除合同（2026-12-09）：入口在台账工具栏，权限与「新增」同档
+  if (t.closest("#lg-open-del")) {
+    if (window.CAN_WRITE === false) { toast("当前身份没有删除权限", "err"); return; }
+    delOpen();
+    return;
+  }
   // 2026-11-23：台账修改从"页面上常驻的卡片"改成按钮+弹窗，与「新增登记」「导入数据」一致。
   if (t.closest("#lg-open-ed")) {
     lgSyncModalPool("#ed-pool"); lgModalOpen("#ed-card", "台账修改");

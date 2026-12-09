@@ -21,6 +21,9 @@
     <div class="nav-item" data-view="workbench"><span class="dot"></span>催收作战台</div>
     <div class="nav-item" data-view="dashboard"><span class="dot"></span>驾驶舱看板</div>
     <div class="nav-item" data-view="drafts"><span class="dot"></span>文书工作台</div>
+    <!-- 2026-12-09 用户口径：独立智能体页（/agent）入口从第二行挪到文书工作台下面。
+         data-href＝"跳出去"，不走 SPA 视图切换。 -->
+    <div class="nav-item" data-href="/agent" title="在新标签打开全屏智能体"><span class="dot"></span>智能体（全屏）</div>
     <!-- 系统与设置：2026-11-28 页面化。子项 = 独立页面，不再 scrollIntoView 到同一张长页 -->
     <div class="nav-group open" data-group="settings">
       <div class="nav-item" data-view="settings"><span class="dot"></span>系统与设置<span class="nav-caret" aria-hidden="true"></span></div>
@@ -186,7 +189,15 @@
             <span class="muted" id="ac-pool-tip">登记的动作写入所选池，并在下方「动作日志」按同一池查看</span>
           </div>
           <div class="grid grid-2">
-            <div class="field"><label class="f">合同</label><select id="ac-contract"></select></div>
+            <div class="field"><label class="f">合同<span class="hint">输入档案编号或项目名称搜索</span></label>
+              <!-- 2026-12-09 用户口径：合同下拉是全量（几百条），滚半天找不到 → 改成可搜索输入框。
+                   #ac-contract 仍是原生的 select（值容器，隐藏），所有既有逻辑照旧读它。 -->
+              <div class="ed-srch" id="ac-contract-wrap">
+                <input id="ac-contract-q" autocomplete="off" placeholder="输入编号或项目名称…">
+                <div class="combo-menu ed-srch-menu" id="ac-contract-menu" hidden></div>
+              </div>
+              <select id="ac-contract" hidden></select>
+            </div>
             <div class="field"><label class="f">动作类型</label>
               <select id="ac-type">
                 <option value="DEMAND_LETTER">催款函（第一层书面催告，EMS+邮件双轨留痕）</option>
@@ -207,18 +218,20 @@
                 <option value="PARTIAL_PAYMENT">部分回款（无争议部分先付，条例15条）</option>
                 <option value="DEBTOR_REFUSAL_STATED">业主明示拒付（人工确认，触发律师函升级）</option>
               </select></div>
-            <div class="field"><label class="f">日期<span class="hint">动作执行日（默认今日）</span></label><input id="ac-date" placeholder="YYYY-MM-DD（默认今日）"></div>
+            <div class="field"><label class="f">日期<span class="hint">动作执行日（默认今日）</span></label>
+              <span class="dt-wrap"><input id="ac-date" type="date" data-ct-field="ac-date"></span></div>
             <div class="field"><label class="f">回执凭证（EMS单号/平台登记号/案号）</label>
               <input id="ac-confirm" placeholder="催收留痕即证据"></div>
             <div class="field"><label class="f">构成时效中断</label>
               <select id="ac-interrupt"><option value="1">是（签收/对账/还款/承诺/投诉/起诉）</option>
                 <option value="0">否（拒收/退回必须选否）</option></select></div>
             <div class="field field-wide"><label class="f">备注</label>
-              <textarea id="ac-note" rows="3" placeholder="托词/谈判结论等（纯文字），推测信息标 source=unverified"></textarea></div>
+              <textarea id="ac-note" rows="3" placeholder="托词/谈判结论等（纯文字）"></textarea></div>
           </div>
           <div class="row">
-            <button class="btn primary" id="ac-submit">追加动作</button>
+            <!-- 2026-12-09 用户口径：两个按钮对调（上传PDF 在左、追加动作在右） -->
             <button type="button" class="btn" id="ac-pdf-btn">上传PDF文件</button>
+            <button class="btn primary" id="ac-submit">追加动作</button>
             <span class="muted" id="ac-pdf-name"></span>
             <span class="muted" id="ac-tip"></span>
           </div>
@@ -298,6 +311,9 @@
           <button class="btn" id="lg-open-imp" type="button" title="导入 Excel / CSV">导入数据</button>
           <button class="btn" id="lg-open-ct" type="button" title="手工登记一份合同">新增登记</button>
           <button class="btn" id="lg-open-ed" type="button" title="修改台账里已有合同的栏目">台账修改</button>
+          <!-- 2026-12-09 用户口径：删除合同做成正式入口（原来只能进库删） -->
+          <button class="btn" id="lg-open-del" type="button" title="删除一份合同（连带节点与收款，需二次确认）"
+                  style="color:#c0392b;border-color:#e6b8b3">删除合同</button>
         </div>
         <!-- 润达池：**只有经营部/超级管理员可见**（2026-10-23 用户口径）；
              其他身份登录后由 app.js 整块移除，池下拉里也删掉「润达池」选项 -->
@@ -862,6 +878,34 @@
             </div>
           </section>
 
+          <div class="card" id="del-card">
+            <div class="row" style="justify-content:space-between;align-items:flex-start">
+              <h3 style="margin:0">删除合同<span class="hint">先检索并选中要删的合同；删除会连同它的应收节点与收款明细一起删掉，<b style="color:#c0392b">不可恢复</b></span></h3>
+              <div class="field" style="min-width:180px;margin:0"><label class="f">选择池</label>
+                <select id="del-pool">
+                  <option value="ledger"></option>
+                  <option value="main"></option>
+                </select></div>
+            </div>
+            <div class="row">
+              <select id="del-search-by" title="选择检索方式">
+                <option value="name">项目名称</option>
+                <option value="cid">项目档案编号</option>
+              </select>
+              <div class="ed-srch" id="del-srch-wrap">
+                <input id="del-search-q" autocomplete="off" placeholder="输入项目名称关键字…">
+                <div class="combo-menu ed-srch-menu" id="del-search-menu" hidden></div>
+              </div>
+              <span class="muted" id="del-search-tip"></span>
+            </div>
+            <div id="del-target" class="muted">还没有选中合同</div>
+            <div class="row" id="del-actions" hidden>
+              <button class="btn" id="del-ask" type="button"
+                      style="color:#c0392b;border-color:#e6b8b3">删除这份合同</button>
+              <span class="muted">点一下会再确认一次，确认前不会动数据</span>
+            </div>
+            <div id="del-confirm" hidden></div>
+          </div>
         </div>
       </section>
     </div>
@@ -984,6 +1028,7 @@
   <header class="ai-head" id="ai-drag">
     <span class="ai-dot" id="ai-dot"></span>
     <b class="ai-title">AI 助手</b>
+    <button type="button" class="ai-full" id="ai-full" title="在新标签打开全屏智能体">全屏</button>
     <button type="button" class="ai-x" id="ai-min" aria-label="收起">×</button>
   </header>
   <div class="ai-body">

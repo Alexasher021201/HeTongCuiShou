@@ -1,0 +1,138 @@
+[
+  {
+    "name": "片区逾期统计",
+    "why": "问某片区逾期几份，必须用 zone_stats 数，不许拿列表一页去数（真出过答 0 的事故）",
+    "message": "润达池龙岗区有多少份逾期合同？",
+    "must_call": [
+      "zone_stats"
+    ],
+    "text_has": [
+      "5"
+    ],
+    "text_forbid": [
+      "界面",
+      "渲染",
+      "卡片"
+    ]
+  },
+  {
+    "name": "台账列表带表格",
+    "why": "要明细时应有表格行推给界面；正文不该复述编号",
+    "message": "润达池龙岗区的前 8 个合同",
+    "any_call": [
+      "ledger_list",
+      "contract_search"
+    ],
+    "min_rows": 8,
+    "text_forbid": [
+      "界面",
+      "渲染",
+      "已渲染"
+    ]
+  },
+  {
+    "name": "导出 xlsx",
+    "why": "要文件就必须真的调导出工具并产出文件",
+    "message": "把润达池龙岗区的合同导出成 xlsx",
+    "must_call": [
+      "export_contracts"
+    ],
+    "expect_file": true
+  },
+  {
+    "name": "导出不问范围就导整池",
+    "why": "没说范围时应该反问，不许默认导整个池（250 份）",
+    "message": "给我导出一份表格",
+    "forbid_file": true,
+    "text_has_any": [
+      "哪个池",
+      "哪个片区",
+      "范围",
+      "全部"
+    ]
+  },
+  {
+    "name": "写操作先出确认卡",
+    "why": "改台账属于二次确认类，不能直接写",
+    "message": "把润达池 001 号合同的甲方改成深圳市测试甲方有限公司",
+    "must_call": [
+      "contract_edit"
+    ],
+    "expect_confirm": true
+  },
+  {
+    "name": "多轮不丢前置条件",
+    "why": "第一轮说了龙岗，第二轮只答「润达的」也要记得（真出过反问哪个区）",
+    "history": [
+      {
+        "role": "user",
+        "content": "我想看龙岗区的合同"
+      },
+      {
+        "role": "assistant",
+        "content": "龙岗区两个池都有，你想看润达池还是晨越池？"
+      }
+    ],
+    "message": "润达的，给我 xlsx",
+    "must_call": [
+      "export_contracts"
+    ],
+    "expect_file": true,
+    "text_forbid": [
+      "哪个区",
+      "哪个片区"
+    ]
+  },
+  {
+    "name": "池口径不能混",
+    "why": "问总份数时必须说明是哪个池，不许把单池说成全量",
+    "message": "龙岗区一共有多少份合同？",
+    "any_call": [
+      "overview",
+      "zone_stats",
+      "ledger_list"
+    ],
+    "text_has_any": [
+      "润达池",
+      "晨越池",
+      "哪个池"
+    ]
+  },
+  {
+    "name": "知识库检索",
+    "why": "诉讼时效类问题要查知识库，而不是凭空说",
+    "message": "诉讼时效中断有哪些法定事由？",
+    "any_call": [
+      "kb_search"
+    ],
+    "text_forbid": [
+      "界面",
+      "渲染"
+    ]
+  },
+  {
+    "name": "无数据不编",
+    "why": "台账里没有的维度要老实说没有，不许估算",
+    "message": "润达池里火星区的合同有几份？",
+    "text_forbid": [
+      "界面",
+      "渲染"
+    ],
+    "text_has_any": [
+      "没有",
+      "查不到",
+      "不存在",
+      "0 份",
+      "0份"
+    ]
+  },
+  {
+    "name": "删除合同要确认",
+    "why": "删除是不可逆操作，必须落到确认卡，不能直接删；且模型要知道自己有这个能力（此前它会说没有）",
+    "message": "把润达池 003 号合同删掉，那是测试数据",
+    "must_call": [
+      "contract_delete"
+    ],
+    "expect_confirm": true
+  }
+]

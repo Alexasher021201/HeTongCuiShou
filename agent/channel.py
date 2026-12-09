@@ -172,7 +172,7 @@ def parse_envelope(text: str) -> tuple[dict | None, str]:
 class Channel:
     """一次会话的通道实例。`native` 可以显式指定（调试/测试用），否则自动探测。"""
 
-    def __init__(self, provider: str = "workbuddy", native: bool | None = None):
+    def __init__(self, provider: str = "deepseek", native: bool | None = None):
         self.provider = provider if provider in ("workbuddy", "deepseek") else "deepseek"
         self.native = probe_native(self.provider) if native is None else bool(native)
         self.last_error = ""

@@ -43,8 +43,10 @@ import users as U                                      # noqa: E402  用户与�
 import agent_tokens                                    # noqa: E402  智能体令牌（2026-12-07）
 from agent import dispatch as _agent_dispatch          # noqa: E402  智能体唯一执行入口
 from agent import registry as _agent_registry           # noqa: E402  工具注册表（启动自检）
-from agent.adapters.http import (api_agent_chat, api_agent_mcp,     # noqa: E402
-                                 api_agent_status, api_agent_tool, api_agent_tools)
+from agent.tools.export import api_agent_file  # noqa: E402  导出件下载
+from agent.adapters.http import (api_agent_chat, api_agent_confirm,  # noqa: E402
+                                 api_agent_mcp, api_agent_status,
+                                 api_agent_tool, api_agent_tools)
 import notices as N
 import company_requests as CQ                                 # noqa: E402  删企业申请（2026-11-10）
 import audit_log as AL                                       # noqa: E402  操作日志（2026-11-10）
@@ -107,7 +109,7 @@ from api.contracts import (_add_years, _alloc_cid, _api_contracts, _cell_show, _
                            _scope_of_dir, _set_contract_progress, _std_of_header,
                            api_add_contract, api_add_pool_contract, api_contract_detail,
                            api_contract_nos, api_contract_search, api_pool_contracts_any,
-                           api_set_pool_progress, api_set_progress)
+                           api_set_pool_progress, api_set_progress, api_contract_delete)
 from api.users import _ensure_builtin_admin, api_users_save   # 账号管理（第 11 批）
 from api.pools import (api_pool_contracts, api_pool_del, api_pool_save)
 from api.nodes import (ATTACH_SEP, NODE_SINGLE_KINDS, _MONEY_SUMMARY_COLS,
@@ -528,6 +530,8 @@ ROUTES_POST = {
     "/api/receivables": (SCOPE_WRITE, lambda b: api_add_receivable(b)),
     "/api/node_update": (SCOPE_WRITE, lambda b: api_update_receivable(b)),
     "/api/node_delete": (SCOPE_WRITE, lambda b: api_delete_receivable(b)),
+    # 删除合同（2026-12-09）：连同节点与收款明细；有收款默认拒绝，需 force
+    "/api/contract_delete": (SCOPE_WRITE, lambda b: api_contract_delete(b)),
     # 应收节点（2026-10-21）：一次登记多个节点 / 节点「确认收款」+ 合同联动
     "/api/nodes_batch": (SCOPE_WRITE, lambda b: api_add_nodes_batch(b)),
     "/api/actions": (SCOPE_WRITE, lambda b: api_append_action(b)),
@@ -555,6 +559,8 @@ ROUTES_POST = {
     "/api/agent/chat": (SCOPE_LOGIN, lambda b: api_agent_chat(b)),
     # MCP over HTTP（stateless）：收一段 JSON-RPC 回一段，与 stdio 同一 handle()。
     "/api/agent/mcp": (SCOPE_LOGIN, lambda b: api_agent_mcp(b)),
+    # 页面确认按钮（2026-12-09）：凭票据执行，参数取自服务端存的，不回传、不经模型。
+    "/api/agent/confirm": (SCOPE_LOGIN, lambda b: api_agent_confirm(b)),
     "/api/settings": (SCOPE_SUPER, lambda b: {"ok": True, "config": _masked(save_cfg(b))}),
     "/api/app": (SCOPE_WRITE, lambda b: {"ok": True, "app": save_app(b, repo.current_session().user_id)}),
     "/api/app_company_del": (SCOPE_WRITE, lambda b: {"ok": True, "app": del_company(
@@ -614,6 +620,8 @@ ROUTES_GET = {
                                                             int(q.get("top", 4) or 4))),
     "/api/kb_status": (SCOPE_LOGIN, lambda q: api_kb_status()),
     # 智能体工具清单（按当前身份裁剪：只读身份看不到写工具）
+    # 智能体生成的文件（导出 xlsx/csv/md/html）下载入口
+    "/api/agent/file": (SCOPE_LOGIN, lambda q: api_agent_file(q)),
     "/api/agent/tools": (SCOPE_LOGIN, lambda q: api_agent_tools()),
     # 通道状态（走原生工具调用还是 JSON 信封、为什么降级）。排查"只会聊天不查数据"用。
     "/api/agent/status": (SCOPE_LOGIN, lambda q: api_agent_status()),
@@ -758,6 +766,43 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             pass                                  # 客户端已断开，正常现象
 
+    def _send_stream(self, chunks, ctype: str | None = None):
+        """流式响应：一行一条 JSON（NDJSON），边产生边写并立即 flush。
+
+    为什么不用 Content-Length：长度未知。用 `Connection: close` 让客户端读到 EOF 为止，
+    并加 `X-Accel-Buffering: no`，否则 nginx 会把整段缓冲起来 —— 用户还是看不到进度。
+    每一块都过 `_leak_check`：这条通道绕过了 `_send`，不能顺手绕过泄露检查。
+    客户端断开（关页面/切页）按正常现象静默处理，与 `_write_body` 同口径。
+        """
+        _t0 = getattr(self, "_t_req", None) or time.perf_counter()
+        _ctype = ctype or "application/x-ndjson; charset=utf-8"
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", _ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            for ch in chunks:
+                if isinstance(ch, (bytes, bytearray)):
+                    raw = bytes(ch)
+                else:
+                    raw = json.dumps(ch, ensure_ascii=False).encode("utf-8")
+                if not raw.endswith(b"\n"):
+                    raw += b"\n"
+                _blocked = self._leak_check(raw, _ctype)
+                if _blocked is not None:
+                    # 拦下就换成一条错误行并终止，不再继续往外写
+                    self.wfile.write(_blocked.rstrip(b"\n") + b"\n")
+                    self.wfile.flush()
+                    break
+                self.wfile.write(raw)
+                self.wfile.flush()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass
+        finally:
+            ACL.access(self, 200, _t0)
+
     def _send(self, code: int, body, ctype: str = "application/json; charset=utf-8",
               headers: dict | None = None):
         # 统一出口记访问日志 —— 与 leak_guard 同一个位置，接口不必各自埋点。
@@ -807,7 +852,10 @@ class Handler(BaseHTTPRequestHandler):
     # 其余一律拦：API 返回 401（前端跳登录页），页面 302 到 /login。
     PUBLIC_PATHS = {"/login", "/login.html", "/api/login", "/api/setup",
                     "/api/setup_state", "/api/logout", "/healthz"}
-    PUBLIC_PREFIX = ("/styles.css", "/app.js", "/vendor/", "/favicon")
+    PUBLIC_PREFIX = ("/styles.css", "/app.js", "/vendor/", "/favicon",
+                     # 智能体独立页（2026-12-09）：静态页可以公开，但页面自己会先问 /api/me，
+                     # 没登录直接跳 /login；所有数据接口仍然要会话。
+                     "/agent")
     # 「系统与设置」相关接口：**只有超级管理员**能调（2026-10-23 用户口径）
     SUPER_ONLY_PREFIX = ("/api/settings", "/api/kb_rebuild", "/api/users")
     # 企业管理员可以进「账号管理」这几个接口（只能管本企业，后端另有约束）
@@ -954,6 +1002,16 @@ class Handler(BaseHTTPRequestHandler):
                 "can_ledger": True})
         if u.path in ("/", "/index.html"):
             return self._send(200, (WEB_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
+        # 智能体独立页（2026-12-09）：自己的 html/css/js，不掺台账那套样式。
+        if u.path in ("/agent", "/agent/"):
+            return self._send(200, (WEB_DIR / "agent.html").read_bytes(),
+                              "text/html; charset=utf-8")
+        if u.path in ("/agent.css", "/agent.js"):
+            _af = WEB_DIR / u.path.lstrip("/")
+            if _af.is_file():
+                _ct = ("text/css; charset=utf-8" if u.path.endswith(".css")
+                       else "application/javascript; charset=utf-8")
+                return self._send(200, _af.read_bytes(), _ct)
         # 🚨 2026-10-23 安全修复：静态资源必须**解析后仍落在 web/ 内**。
         # 原来只判 `u.path.startswith("/styles.css")` 就发文件，而 `WEB_DIR / path` 拼接后
         # 会由操作系统解析 `..`（`web/styles.css/../../runtime/config.json` → `runtime/config.json`），
@@ -1126,6 +1184,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "no-store")
                 self._write_body(_r["__file"])
                 return
+            # 流式响应（2026-12-09 智能体界面）：一行一条 JSON，边算边推。
+            # 智能体一次问答 3–8 步、十几秒，阻塞式只有白屏。
+            if isinstance(_r, dict) and "__stream__" in _r:
+                return self._send_stream(_r["__stream__"], _r.get("ctype"))
             return self._send(200, _r)
         except Exception as e:
             return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})

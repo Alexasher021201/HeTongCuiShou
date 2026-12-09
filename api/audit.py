@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess          # 2026-12-09：巡检子进程要用（拆分时漏了这两个 import，
+import sys                 #   点「立即巡检」直接报 name 'subprocess' is not defined）
 import threading
 import time
 from datetime import date, datetime, timedelta

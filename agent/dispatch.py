@@ -127,7 +127,7 @@ def call(name: str, args: dict | None = None, *, session: dict | None = None,
     if spec.risk in (RISK_CONFIRM, RISK_IMPORT):
         _ct = str(confirm or "").strip()
         if not _ct:
-            tick = guard.issue(spec.name, sig, sess, title=spec.title)
+            tick = guard.issue(spec.name, sig, sess, title=spec.title, args=clean)
             return {"ok": False,
                     "error": (f"「{spec.title}」属于不可逆操作，**尚未执行**。"
                               f"请把这次要改的内容原样告诉用户，得到明确同意后，"
@@ -136,6 +136,8 @@ def call(name: str, args: dict | None = None, *, session: dict | None = None,
                     "needs_confirmation": True,
                     "confirm_token": tick["token"],
                     "expires_in": tick["expires_in"],
+                    # 给界面渲染确认卡用：它要显示"到底要改什么"，不能只显示一句"请确认"。
+                    "pending": {"tool": name, "title": spec.title, "args": clean},
                     "_agent": {"stage": "confirm", "tool": name, "rid": rid,
                                "risk": spec.risk, "args_hash": sig}}
         _okc, _why = guard.consume(_ct, spec.name, sig, sess)
@@ -144,6 +146,13 @@ def call(name: str, args: dict | None = None, *, session: dict | None = None,
                     "_agent": {"stage": "confirm", "tool": name, "rid": rid,
                                "risk": spec.risk, "args_hash": sig}}
 
+    return _run(spec, clean, sess, rid, t0, key=key, sig=sig)
+
+
+def _run(spec, clean: dict, sess: dict, rid: str, t0: float, *,
+         key: str = "", sig: str = "") -> dict:
+    """真正执行 + 审计 + 幂等落缓存。`call` 与 `confirm_and_run` 共用这一段。"""
+    name = spec.name
     _prev = auth.get_request_user()
     auth.set_request_user(sess)
     _reset()
@@ -166,3 +175,48 @@ def call(name: str, args: dict | None = None, *, session: dict | None = None,
         for k in [k for k, v in _IDEM.items() if time.time() - v[0] > _IDEM_TTL]:
             _IDEM.pop(k, None)
     return result
+
+
+def confirm_and_run(token: str, *, session: dict | None = None) -> dict:
+    """页面按钮确认后执行：凭票据取出**当时存下的参数**直接跑，不再经过模型。
+
+    这条路径的意义：确认动作由人在界面上点击产生（前端 `POST /api/agent/confirm`），
+    token 不会出现在模型上下文里 —— 比"模型带票回来"更接近真正的二次确认。
+
+    校验顺序：票据存在 → 未过期 → 同一账号 → 工具还在 → 作用域仍允许 → 参数哈希一致。
+    只要有一道不过就不执行，且票据已被取走（要重来就重新生成）。
+    """
+    t0 = time.perf_counter()
+    rid = secrets.token_hex(6)
+    sess = session if session is not None else auth.get_request_user()
+    rec = guard.take(token)
+    if not rec:
+        return {"ok": False, "error": "确认票据无效或已用过（一次确认只能执行一次）",
+                "_agent": {"stage": "confirm", "rid": rid}}
+    if not sess:
+        return {"ok": False, "error": "身份已失效，请重新登录后再确认",
+                "_agent": {"stage": "identity", "rid": rid}}
+    if float(rec.get("exp", 0)) <= time.time():
+        return {"ok": False, "error": "确认已过期（5 分钟），请重新发起这次操作",
+                "_agent": {"stage": "confirm", "rid": rid}}
+    if str(rec.get("uid") or "") != str(sess.get("user_id") or ""):
+        return {"ok": False, "error": "这确认不是本账号发起的，不能代点",
+                "_agent": {"stage": "confirm", "rid": rid}}
+    name = str(rec.get("tool") or "")
+    spec = registry.get(name)
+    if spec is None:
+        return {"ok": False, "error": f"工具已不存在：{name}",
+                "_agent": {"stage": "lookup", "rid": rid}}
+    role = str(sess.get("role") or "")
+    if not identity.scope_allows(role, spec.scope):
+        return {"ok": False, "error": f"当前身份（{role}）无权执行这个操作",
+                "_agent": {"stage": "scope", "rid": rid}}
+    args = rec.get("args") or {}
+    if audit.args_hash({"t": name, "a": args}) != str(rec.get("sig") or ""):
+        return {"ok": False, "error": "参数与确认时不一致，已作废",
+                "_agent": {"stage": "confirm", "rid": rid}}
+    clean, errs = _schema.validate(spec.schema, args)
+    if errs:
+        return {"ok": False, "error": "；".join(errs),
+                "_agent": {"stage": "args", "rid": rid}}
+    return _run(spec, clean, sess, rid, t0)
