@@ -3205,3 +3205,7 @@ h5.md-h, h6.md-h { font-size: 13px; color: var(--ink-2); }
 }
 #del-card #del-actions { gap: 12px; align-items: center; margin-bottom: 6px; }
 #del-card #del-confirm .card { padding: 12px 14px; }
+
+/* 悬浮面板的「重发」（2026-12-10） */
+.msg-retry { margin-left: 6px; color: var(--brand); border-color: #cddcf8; }
+.msg-retry:hover { background: var(--brand-soft); }

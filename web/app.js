@@ -1139,7 +1139,7 @@ async function sendChat() {
     CHAT_HISTORY.push({role: "user", content: text}, {role: "assistant", content: r.content});
     // 2026-12-09：模型回复本来带 markdown，直接 textContent 会显示成满屏星号。
     thinking.querySelector(".body").innerHTML = mdToHtml(r.content);
-    attachCopyBtn(thinking, r.content);
+    attachCopyBtn(thinking, r.content, text);
     chatHistPush("assistant", r.content);
     clampAssistantBubble(thinking);          // 长回复默认折叠，别让一条消息占满整屏
     // 「本次链路」卡与气泡上的「脱敏/分级」徽标均已按用户口径删除（2026-10-16）：
@@ -1270,6 +1270,7 @@ async function sendAgent(text) {
   const textEl = body.querySelector(".ag-text");
   const cardEl = body.querySelector(".ag-card-slot");
   const t0 = Date.now();
+  let wd = null;              // 看门狗定时器（finally 里要清，必须在 try 外声明）
   agStep(stepsEl, "正在理解你的问题…", "live");
 
   const finishSteps = (label) => {
@@ -1279,8 +1280,21 @@ async function sendAgent(text) {
   };
 
   try {
+    // 看门狗（2026-12-10 线上"卡住"）：流被静默掐断时，没有 final 就永远转圈。
+    // 45 秒没新事件 → 提示"仍在等待"；180 秒 → 主动中止并报错可重试。
+    const AC = new AbortController();
+    let lastEvt = Date.now();
+    let gotFinal = false;
+    wd = setInterval(() => {
+      const idle = Date.now() - lastEvt;
+      const live = stepsEl.querySelector(".ag-step.live");
+      if (idle > 45000 && live) live.textContent = "模型响应较慢，仍在等待…（" + Math.round(idle / 1000) + "s）";
+      if (idle > 180000) AC.abort();
+    }, 5000);
+
     const resp = await fetch("/api/agent/chat", {
       method: "POST", headers: { "Content-Type": "application/json" },
+      signal: AC.signal,
       // 2026-12-09：以前没传 history，导致"问池→答润达→它又问哪个区"（模型每轮失忆）。
       // 智能体**固定走 DeepSeek**：它依赖原生工具调用（function calling），
       // 而 WorkBuddy 连接器通道不支持 —— 用连接器时模型一次工具都不调，
@@ -1304,6 +1318,8 @@ async function sendAgent(text) {
       for (const line of lines) {
         if (!line.trim()) continue;
         let evt; try { evt = JSON.parse(line); } catch (e) { continue; }
+        lastEvt = Date.now();
+        if (evt.type === "ping") continue;      // 心跳：只续命，不显示
         if (evt.type === "call") {
           const live = stepsEl.querySelector(".ag-step.live");
           if (live) { live.classList.remove("live"); live.classList.add("ok"); }
@@ -1322,14 +1338,23 @@ async function sendAgent(text) {
         } else if (evt.type === "file") {
           if (evt.url) filesEl.insertAdjacentHTML("beforeend", agFileCard(evt));
         } else if (evt.type === "final") {
+          gotFinal = true;
           handleAgentFinal(evt.data || {}, el, stepsEl, textEl, cardEl, finishSteps, text);
         }
       }
     }
+    if (!gotFinal) {
+      throw new Error("连接中断：这次没有等到结果，点重试再发一次");
+    }
   } catch (e) {
-    finishSteps("中断");
-    textEl.innerHTML = `<div class="ag-err">出错了：${esc(e.message)}</div>`;
+    const timeout = e && e.name === "AbortError";
+    finishSteps(timeout ? "超时" : "中断");
+    textEl.innerHTML = `<div class="ag-err">`
+      + esc(timeout ? "等了 3 分钟没有响应，已停止。点重试再发一次。" : ("出错了：" + e.message))
+      + "</div>";
     attachRetry(el, text);
+  } finally {
+    if (wd) clearInterval(wd);
   }
 }
 
@@ -1353,7 +1378,7 @@ function handleAgentFinal(d, el, stepsEl, textEl, cardEl, finishSteps, question)
   if (d.ok) {
     finishSteps();
     textEl.innerHTML = mdToHtml(d.text || "（没有内容）");
-    attachCopyBtn(el, d.text || "");
+    attachCopyBtn(el, d.text || "", text);
     chatHistPush("assistant", d.text || "");
     // 同步进模型上下文（原来只写本地存储、没进 CHAT_HISTORY，等于下一轮还是失忆）
     CHAT_HISTORY.push({ role: "assistant", content: d.text || "" });
@@ -1510,7 +1535,7 @@ async function copyText(t) {
 }
 
 /* 每条回答底部挂「复制」——复制的是 markdown 原文，粘到文档里还是带格式的 */
-function attachCopyBtn(msgEl, md) {
+function attachCopyBtn(msgEl, md, question) {
   const bubble = msgEl && msgEl.querySelector(".bubble");
   if (!bubble || !md) return;
   const bar = document.createElement("div");
@@ -1526,6 +1551,25 @@ function attachCopyBtn(msgEl, md) {
     setTimeout(() => { b.textContent = "复制"; }, 1500);
   });
   bar.appendChild(b);
+
+  // 重发（2026-12-10 用户口径）：断线/答偏了不用手打一遍，点一下把问题再发一次
+  const q = String(question || "").trim();
+  if (q) {
+    const re = document.createElement("button");
+    re.type = "button";
+    re.className = "msg-copy msg-retry";
+    re.textContent = "重发";
+    re.title = "把这句话重新发一次";
+    re.addEventListener("click", () => {
+      const box = $("#chat-input");
+      if (!box) return;
+      box.value = q;
+      // 按当前模式选入口：智能体走 sendAgent，其余走 sendChat（与输入框回车同一条路）
+      if (CHAT_STATE.mode === "agent" && typeof sendAgent === "function") sendAgent(q);
+      else if (typeof sendChat === "function") sendChat();
+    });
+    bar.appendChild(re);
+  }
   bubble.appendChild(bar);
 }
 
@@ -1605,11 +1649,12 @@ function chatHistClear() {
 function renderChatHistory() {
   const arr = chatHistLoad();
   if (!arr.length) return;
+  let lastQ = "";
   arr.forEach(m => {
-    if (m.r === "user") { addMsg("user", m.c); return; }
+    if (m.r === "user") { lastQ = m.c; addMsg("user", m.c); return; }
     const el = addMsg("assistant", "", false);
     el.querySelector(".body").innerHTML = mdToHtml(m.c);
-    attachCopyBtn(el, m.c);
+    attachCopyBtn(el, m.c, lastQ);
     clampAssistantBubble(el);
   });
   CHAT_HISTORY = arr.slice(-12).map(m => ({ role: m.r === "user" ? "user" : "assistant", content: m.c }));

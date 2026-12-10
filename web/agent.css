@@ -283,3 +283,8 @@ button, select, textarea { font-family: inherit; }
 .file-body { display: flex; flex-direction: column; line-height: 1.4; min-width: 0; }
 .file-body b { font-size: 13px; font-weight: 600; }
 .file-body span { font-size: 12px; color: var(--ink-2); }
+
+/* 「重发」（2026-12-10）：紧挨着复制，断线后不用重新打字 */
+.act-retry { margin-left: 6px; color: var(--brand); border-color: #cddcf8; }
+.act-retry:hover { background: var(--brand-soft); }
+.err-acts { margin-top: 6px; }

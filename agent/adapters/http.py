@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+import time
+
 import auth
 from .. import dispatch, identity, orchestrator, registry
 from ..channel import available, probe_native
@@ -102,6 +104,12 @@ def api_agent_chat(body: dict) -> dict:
     return orchestrator.run(msg, **common)
 
 
+# 心跳间隔 / 单次问答的总时限（秒）。模型正常 3~10 秒；15 秒一次心跳足够顶住
+# nginx 默认 60s 的 proxy_read_timeout；240 秒还没结果就认输，别让用户干等。
+_STREAM_TICK = 15
+_STREAM_DEADLINE = 240
+
+
 def _chat_stream(msg: str, **kw):
     """把编排器的进度事件转成流。模型跑在**工作线程**里，HTTP 线程只管往外写。
 
@@ -125,8 +133,23 @@ def _chat_stream(msg: str, **kw):
 
     threading.Thread(target=work, daemon=True, name="agent-chat").start()
     yield {"type": "start"}
+    # 2026-12-10 线上「卡住」：原来这里 q.get() **无限等**，而模型一卡就谁都不说话 ——
+    # 客户端拿到一条不动的流，隔着 nginx 还会被空闲超时静默掐断，界面永远停在"正在理解"。
+    # 现在每 15 秒发一个心跳（也顺带顶住代理的 idle timeout），超过总时限就明确报错。
+    start = time.time()
     while True:
-        evt = q.get()
+        try:
+            evt = q.get(timeout=_STREAM_TICK)
+        except queue.Empty:
+            el = time.time() - start
+            if el > _STREAM_DEADLINE:
+                yield {"type": "final",
+                       "data": {"ok": False,
+                                "error": f"模型 {int(_STREAM_DEADLINE)} 秒没有返回（可能网络或网关卡住），"
+                                         "这次没跑完。点重试再发一次。"}}
+                break
+            yield {"type": "ping", "t": int(el)}
+            continue
         if evt is None:
             break
         yield evt

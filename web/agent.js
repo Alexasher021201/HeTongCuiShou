@@ -259,7 +259,9 @@ function bindCid(root) {
   }));
 }
 
-function addCopy(botEl, text) {
+/* 每条回答底部：复制 + 重发（2026-12-10 用户口径：断线后只能手动再打一遍太麻烦）。
+ * `question` 是这条回答对应的用户提问；没有（比如开场白）就不给重发按钮。 */
+function addCopy(botEl, text, question) {
   const acts = document.createElement("div");
   acts.className = "acts";
   const b = document.createElement("button");
@@ -270,6 +272,19 @@ function addCopy(botEl, text) {
     setTimeout(() => { b.textContent = "复制"; }, 1500);
   });
   acts.appendChild(b);
+
+  const q = String(question || "").trim();
+  if (q) {
+    const re = document.createElement("button");
+    re.className = "act act-retry"; re.type = "button"; re.textContent = "重发";
+    re.title = "把这句话重新发一次";
+    re.addEventListener("click", () => {
+      if (BUSY) return;                 // 正在跑就别叠加
+      $("#input").value = q;
+      send();
+    });
+    acts.appendChild(re);
+  }
   botEl.querySelector(".bot-body").appendChild(acts);
 }
 
@@ -283,8 +298,9 @@ function renderThread() {
     return;
   }
   $("#top-title").textContent = s.title || "对话";
+  let lastQ = "";
   s.msgs.forEach(m => {
-    if (m.r === "user") { wrap.appendChild(bubbleUser(m.c)); return; }
+    if (m.r === "user") { lastQ = m.c; wrap.appendChild(bubbleUser(m.c)); return; }
     const el = botShell();
     el.querySelector(".say").innerHTML = mdToHtml(m.c);
     if (m.rows && m.rows.length) {
@@ -292,7 +308,7 @@ function renderThread() {
       bindCid(el);
     }
     if (m.file && m.file.url) el.querySelector(".files").innerHTML = fileCard(m.file);
-    addCopy(el, m.c);
+    addCopy(el, m.c, lastQ);
     wrap.appendChild(el);
   });
   scrollBottom();
@@ -363,10 +379,25 @@ async function send() {
   $("#send").disabled = true;
   const t0 = Date.now();
   let finalText = "";
+  let wd = null;              // 看门狗定时器（finally 里要清，必须在 try 外声明）
 
   try {
+    // 看门狗（2026-12-10 线上"卡住"）：模型或网络卡死时，流可能**静默断掉**，
+    // 前端拿不到 final，转圈就永远停在那里。这里盯着"多久没新事件"：
+    //   45 秒 → 把进行中的步骤改成"仍在等待"；180 秒 → 主动掐断并报错可重试。
+    const AC = new AbortController();
+    let lastEvt = Date.now();
+    let gotFinal = false;
+    wd = setInterval(() => {
+      const idle = Date.now() - lastEvt;
+      const live = stepsEl.querySelector(".step.live");
+      if (idle > 45000 && live) live.textContent = "模型响应较慢，仍在等待…（" + Math.round(idle / 1000) + "s）";
+      if (idle > 180000) AC.abort();
+    }, 5000);
+
     const resp = await fetch(API.chat, {
       method: "POST", headers: { "Content-Type": "application/json" },
+      signal: AC.signal,
       // 固定 DeepSeek：智能体靠原生工具调用干活，连接器通道不支持 function calling，
       // 用它会出现"没调工具却声称已生成文件"的幻觉。
       body: JSON.stringify({ message: text, stream: true, history: hist,
@@ -386,6 +417,8 @@ async function send() {
       for (const line of lines) {
         if (!line.trim()) continue;
         let evt; try { evt = JSON.parse(line); } catch (e) { continue; }
+        lastEvt = Date.now();
+        if (evt.type === "ping") continue;      // 心跳：只用来续命，不显示
         if (evt.type === "call") {
           const live = stepsEl.querySelector(".step.live");
           if (live) { live.classList.remove("live"); live.classList.add("ok"); }
@@ -408,16 +441,30 @@ async function send() {
             fileEl.insertAdjacentHTML("beforeend", fileCard(evt));
           }
         } else if (evt.type === "final") {
-          handleFinal(evt.data || {}, bot, stepsEl, sayEl, cardEl, t0);
+          gotFinal = true;
+          handleFinal(evt.data || {}, bot, stepsEl, sayEl, cardEl, t0, text);
         }
       }
+    }
+    if (!gotFinal) {
+      // 连接被掐断（代理超时/网络抖动）时，流会"正常结束但没有 final"
+      throw new Error("连接中断：这次没有等到结果，点重试再发一次");
     }
   } catch (e) {
     const live = stepsEl.querySelector(".step.live");
     if (live) live.classList.remove("live");
-    step(stepsEl, "中断", "warn");
-    sayEl.innerHTML = '<div class="err">出错了：' + esc(e.message) + "</div>";
+    step(stepsEl, e && e.name === "AbortError" ? "超时" : "中断", "warn");
+    sayEl.innerHTML = '<div class="err">'
+      + esc(e && e.name === "AbortError" ? "等了 3 分钟没有响应，已停止。" : ("出错了：" + e.message))
+      + '</div><div class="err-acts"><button class="act act-retry" type="button">重发</button></div>';
+    const _rb = sayEl.querySelector(".act-retry");
+    if (_rb) _rb.addEventListener("click", () => {
+      if (BUSY) return;
+      $("#input").value = text;
+      send();
+    });
   } finally {
+    clearInterval(wd);
     BUSY = false;
     $("#send").disabled = false;
     scrollBottom();
@@ -430,7 +477,7 @@ async function send() {
   }
 }
 
-function handleFinal(d, bot, stepsEl, sayEl, cardEl, t0) {
+function handleFinal(d, bot, stepsEl, sayEl, cardEl, t0, question) {
   const live = stepsEl.querySelector(".step.live");
   if (live) { live.classList.remove("live"); live.classList.add("ok"); }
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
@@ -451,7 +498,7 @@ function handleFinal(d, bot, stepsEl, sayEl, cardEl, t0) {
   if (d.ok) {
     step(stepsEl, "完成 · " + secs + " 秒", "done");
     sayEl.innerHTML = mdToHtml(d.text || "（没有内容）");
-    addCopy(bot, d.text || "");
+    addCopy(bot, d.text || "", question);
     const s = curSession();
     // 文件/表格挂在消息元素上（send 与 handleFinal 是两个函数，不能共用局部变量）
     s.msgs.push({ r: "bot", c: d.text || "", file: bot._file || null,
