@@ -110,9 +110,11 @@ def candidates(*, pool: str = "", q: str = "", limit: int = _MAX_CANDIDATES) -> 
     more = len(uniq) - len(uniq[:limit])
     return {"ok": False, "need_pick": True, "candidates": uniq[:limit],
             "more": more,
-            "error": f"「{kw}」匹配到 {len(uniq)} 份合同"
-                     + ("（两池同编号很常见）" if len({r["pool"] for r in uniq}) > 1 else "")
-                     + "，请让我用哪一份：拿候选里的 pool + ref 再调一次"}
+            # 2026-12-10：这句话原来写成给模型的指令（"拿候选里的 pool + ref 再调一次"），
+            # 模型会原样念给用户听，用户看到一串操作黑话。改成**人和模型都能读**的问法。
+            "error": f"「{kw}」对应 {len(uniq)} 份合同"
+                     + ("（两个池同编号很常见）" if len({r["pool"] for r in uniq}) > 1 else "")
+                     + "。请用完整的合同编号（如 CY-JL-2019-001）或说出项目名称。"}
 
 
 def by_ref(pool: str, ref: int) -> dict | None:

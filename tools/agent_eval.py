@@ -103,6 +103,9 @@ def _judge(case: dict, got: dict) -> list[str]:
         bad.append(f"不该产出文件（{got['files'][0]}）—— 该先问范围")
     if case.get("expect_confirm") and not got["confirm"]:
         bad.append("没有落到待确认（写操作不该直接执行）")
+    # asks：必须是在"反问"，而不是直接给结论。措辞不卡死（模型每次说法不同）
+    if case.get("asks") and not ("？" in text or "?" in text):
+        bad.append("没有反问（直接给结论了）")
 
     for kw in case.get("text_has") or []:
         if kw not in text:
@@ -116,11 +119,127 @@ def _judge(case: dict, got: dict) -> list[str]:
     # 通用底线：不管什么用例，都不许描述界面（它看不见界面）
     if "界面" in text or "渲染" in text:
         bad.append("正文提到界面/渲染（在编界面状态）")
+    # 2026-12-10 线上事故：模型复读失控，输出几百字"无尽宇宙/无尽虚空…"
+    try:
+        from agent.orchestrator import _degenerate
+        if _degenerate(text):
+            bad.append("输出复读失控（同一段文字重复多次）")
+    except Exception:
+        pass
+    if len(text) > 6000:
+        bad.append(f"回答过长（{len(text)} 字）")
     # "待确认"本身就是成功路径（写操作必须停下来等人点），不能判成失败
     ok_expected = not (case.get("expect_confirm") and got["confirm"])
     if not got["ok"] and not case.get("allow_fail") and ok_expected:
         bad.append("本轮 ok=False：" + (got["error"] or got["text"] or "")[:60])
     return bad
+
+
+# ============ 权限矩阵（走 HTTP，进程内测不到请求闸） ============
+# 2026-12-10 线上故障：片区经理点智能体报 403 —— 只读身份的 POST 白名单里只有 /api/chat，
+# 没有 /api/agent/chat。这条只能通过**真实 HTTP** 复现，所以矩阵单独走一遍网络。
+ROLES = [("super", "超级管理员", []), ("ent_admin", "企业管理员", []),
+         ("hq", "经营部", []), ("leader", "领导", []),
+         ("zone", "片区经理", ["龙岗区"]), ("clerk", "项目负责人", ["龙岗区"])]
+READ_ONLY = {"leader", "zone", "clerk"}
+
+
+def _ensure_account(role: str, zones: list[str]) -> tuple[str, str]:
+    """建（或重置）一个评测账号，返回 (account, password)。跑完由调用方删掉。"""
+    import users as U
+    import repo_db
+    acct = "eval_" + role
+    pwd = "Eval!" + role + "2026"
+    h, salt = U.hash_password(pwd)
+    repo_db.db.run("DELETE FROM app_user WHERE account=%s", (acct,))
+    repo_db.db.run(
+        "INSERT INTO app_user (user_id,name,account,pass_hash,salt,role,zones,owner_key,"
+        "status,company_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        (acct + "_x", "评测-" + role, acct, h, salt, role, ",".join(zones), acct,
+         "active", None))
+    return acct, pwd
+
+
+def _drop_account(acct: str) -> None:
+    try:
+        import repo_db
+        repo_db.db.run("DELETE FROM app_user WHERE account=%s", (acct,))
+    except Exception:
+        pass
+
+
+def _http_chat(base: str, cookie: str, msg: str) -> tuple[int, dict, list[str]]:
+    """真发一次 HTTP 请求，返回 (状态码, final 数据, 调用过的工具)。"""
+    import urllib.request
+    body = json.dumps({"message": msg, "stream": True}).encode()
+    req = urllib.request.Request(base.rstrip("/") + "/api/agent/chat", data=body,
+                                 headers={"Content-Type": "application/json",
+                                          "Cookie": cookie}, method="POST")
+    calls: list[str] = []
+    final: dict = {}
+    try:
+        with urllib.request.urlopen(req, timeout=180) as r:
+            for line in r:
+                d = json.loads(line)
+                if d.get("type") == "call":
+                    calls.append(d.get("tool") or "")
+                elif d.get("type") == "final":
+                    final = d.get("data") or {}
+            return r.status, final, calls
+    except urllib.error.HTTPError as e:
+        return e.code, {}, calls
+
+
+def _http_login(base: str, acct: str, pwd: str) -> str:
+    import urllib.request, http.cookiejar
+    cj = http.cookiejar.CookieJar()
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    req = urllib.request.Request(base.rstrip("/") + "/api/login",
+                                 data=json.dumps({"account": acct, "password": pwd}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    op.open(req, timeout=30)
+    return "; ".join(f"{c.name}={c.value}" for c in cj)
+
+
+def run_matrix(base: str) -> int:
+    print(f"权限矩阵（真实 HTTP：{base}）\n")
+    fails = 0
+    for role, cn, zones in ROLES:
+        acct, pwd = _ensure_account(role, zones)
+        try:
+            cookie = _http_login(base, acct, pwd)
+            # A. 能不能用（403 就在这里现形）
+            st, fin, _ = _http_chat(base, cookie, "现在一共几份合同")
+            a_ok = st == 200 and bool(fin.get("ok"))
+            # B. 数据范围：龙岗片区经理不该看到光明区的数
+            st2, fin2, _ = _http_chat(base, cookie, "润达池光明区有多少份逾期合同？")
+            t2 = str(fin2.get("text") or "")
+            # 只有"本企业+本片区"的身份才谈得上越权；超管/经营部/领导看全公司是正常的
+            scoped = role in ("zone", "clerk")
+            leak = scoped and ("光明" in t2) and ("8 份" in t2 or "8份" in t2)
+            b_ok = st2 == 200 and bool(fin2.get("ok")) and not leak
+            # C. 写权限：只读角色不该拿到确认卡
+            st3, fin3, calls3 = _http_chat(
+                base, cookie,
+                "把润达池合同 CY-JL-2019-001 的甲方改成深圳市测试甲方有限公司")
+            confirm = bool(fin3.get("needs_confirmation"))
+            c_ok = (not confirm) if role in READ_ONLY else confirm
+            ok = a_ok and b_ok and c_ok
+            fails += 0 if ok else 1
+            print(("  ✓ " if ok else "  ✗ ") + f"{cn}（{role}）")
+            print(f"      问答 status={st} ok={fin.get('ok')} | "
+                  f"范围 status={st2} 泄露={'是' if leak else '否'} | "
+                  f"写 status={st3} 确认卡={'有' if confirm else '无'}")
+            if not ok:
+                print("      ⚠ " + "；".join(filter(None, [
+                    "" if a_ok else f"问答失败（status={st}）",
+                    "" if b_ok else ("越权看到光明区数据" if leak else f"范围查询失败（status={st2}）"),
+                    "" if c_ok else ("只读身份竟拿到确认卡" if role in READ_ONLY else "可写身份没出确认卡"),
+                ])))
+        finally:
+            _drop_account(acct)
+    print(f"\n{'矩阵全部通过' if not fails else f'矩阵失败 {fails} / {len(ROLES)}'}")
+    return 0 if not fails else 1
 
 
 def main(argv: list[str]) -> int:
@@ -129,7 +248,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--as", dest="uid", default="", help="用哪个账号的身份跑")
     ap.add_argument("--provider", default="deepseek")
     ap.add_argument("--json", default="", help="把明细另存为 JSON")
+    ap.add_argument("--matrix", action="store_true",
+                    help="跑权限矩阵（六个角色 × 能不能用/数据范围/写权限，走真实 HTTP）")
+    ap.add_argument("--base", default="http://127.0.0.1:8771", help="矩阵测试的服务地址")
     a = ap.parse_args(argv)
+
+    if a.matrix:
+        return run_matrix(a.base)
 
     cases = json.loads(CASES_FILE.read_text(encoding="utf-8"))
     if a.only:

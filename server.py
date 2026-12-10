@@ -442,6 +442,12 @@ RO_READONLY_ALLOW = (
     "/api/feedback",          # 反馈（只写站内消息，不改业务数据）
     "/api/notice_send",       # 发通知（同上）
     "/api/chat",              # AI 问答（数据范围由 _visible_cids 裁剪，与列表页一致）
+    # 2026-12-10 线上故障：片区经理/领导/项目负责人点智能体报 403。
+    # 原因就是这份白名单只放行了 /api/chat —— 智能体走的是 /api/agent/chat，
+    # 被"只读身份只能 POST 白名单接口"这条规则挡住了。
+    # 智能体的数据范围本来就在工具层按身份裁剪（只读身份只拿得到 L0 工具），
+    # 放行这个入口不会多给任何数据权限。
+    "/api/agent/chat",
 )
 SCOPE_WRITE = "write"     # 需要写权限（只读身份不行）
 SCOPE_MANAGE = "manage"   # 超级管理员 / 企业管理员

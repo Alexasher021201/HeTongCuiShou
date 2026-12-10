@@ -74,6 +74,43 @@ def _needs_tools(text: str) -> bool:
     return _wants_export(t) or any(w in t for w in _LIST_WORDS)
 
 
+# 回答的硬上限。2026-12-10 线上事故：模型复读失控，输出里出现几百字一模一样的
+# "无尽宇宙/无尽虚空…"，用户看到一整屏垃圾。max_tokens 能兜住总量，但兜不住观感，
+# 所以再加一道"复读检测 + 截断"。
+_ANSWER_MAX_TOKENS = 2048
+_TEXT_HARD_CAP = 6000
+
+
+def _degenerate(text: str) -> bool:
+    """判断是不是复读失控：同一段 40 字在开头 4k 字里出现 ≥6 次。"""
+    t = str(text or "")
+    if len(t) < 300:
+        return False
+    head = t[:4000]
+    for i in range(0, min(len(head) - 40, 600), 20):
+        chunk = head[i:i + 40]
+        if chunk.strip() and head.count(chunk) >= 6:
+            return True
+    return False
+
+
+def _clean_runaway(text: str) -> str:
+    """复读/超长就截断，并如实说明，别把垃圾端给用户。"""
+    t = str(text or "")
+    if _degenerate(t):
+        # 找到第一次出现重复的位置，截在那儿
+        cut = min(len(t), 1200)
+        for i in range(0, min(len(t) - 40, 3000), 20):
+            if t.count(t[i:i + 40]) >= 6:
+                cut = max(200, i)
+                break
+        return (t[:cut].rstrip()
+                + "\n\n（这段输出重复失控，已截断。换个问法，或让我重新查一次。）")
+    if len(t) > _TEXT_HARD_CAP:
+        return t[:_TEXT_HARD_CAP].rstrip() + "\n\n（回答过长已截断）"
+    return t
+
+
 def _strip_md_tables(text: str) -> tuple[str, bool]:
     """去掉回答里的 markdown 表格。返回 (新文本, 是否删过表)。
 
@@ -260,7 +297,8 @@ def run(message: str, *, session: dict | None = None, provider: str = "deepseek"
 
     for step in range(1, max_steps + 1):
         # no_more_tools：连续重复调用后不再给工具，逼它用已有数据回答
-        r = ch.complete(msgs, [] if no_more_tools else specs)
+        r = ch.complete(msgs, [] if no_more_tools else specs,
+                        max_tokens=_ANSWER_MAX_TOKENS)
         if not r.get("ok"):
             return {"ok": False, "error": r.get("error") or "模型调用失败",
                     "mode": r.get("mode"), "steps": step - 1,
@@ -301,6 +339,7 @@ def run(message: str, *, session: dict | None = None, provider: str = "deepseek"
                     # 这句是真的（确实推了表格行），不算描述界面
                     _text = (_text + "\n\n（明细见上方表格）").strip()
             # 最后一道：解说界面的话一律删掉（不管这一轮有没有真渲染出表格）
+            _text = _clean_runaway(_text)
             _text = _scrub_ui_claims(_text)
             if exported_done and "文件已生成" not in _text:
                 # 卡片在界面上，这句话是真的，补回来（原句里"点卡片"被清掉了）

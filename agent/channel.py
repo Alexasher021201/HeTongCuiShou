@@ -180,10 +180,15 @@ class Channel:
     def describe(self) -> dict:
         return {"provider": self.provider, "mode": "native" if self.native else "json"}
 
-    def complete(self, messages: list[dict], specs: list[dict]) -> dict:
-        """跑一轮模型。返回 {ok, text, tool_calls:[{id,name,args}], provider, mode}。"""
+    def complete(self, messages: list[dict], specs: list[dict],
+                 max_tokens: int | None = None) -> dict:
+        """跑一轮模型。返回 {ok, text, tool_calls:[{id,name,args}], provider, mode}。
+
+        `max_tokens`（2026-12-10）：编排器传一个上限，防止模型复读失控时把整段
+        预算烧光。默认 None = 用配置里的值。
+        """
         if self.native:
-            r = _call(self.provider, messages, to_openai_tools(specs))
+            r = _call(self.provider, messages, to_openai_tools(specs), max_tokens=max_tokens)
             if not r.get("ok"):
                 self.last_error = str(r.get("error") or "")
                 return {"ok": False, "error": self.last_error,
