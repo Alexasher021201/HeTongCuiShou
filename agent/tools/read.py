@@ -185,7 +185,24 @@ def _compose_detail(match: dict) -> dict:
     pay = api_node_payments({"contract": cid, "ref": ref})
     act = _api_actions({"pool": pool, "contract": cid})
     return {"ok": True, "match": match, "contract": row,
+            "labels": _field_labels(pool),
             "node_index": _node_index(row), "payments": pay, "actions": act}
+
+
+def _field_labels(pool: str) -> dict:
+    """字段 key → 中文列名（含动态列）。
+
+    2026-12-10：界面要把一份合同的**全部字段**原样展示，不能拿 `x7`、`amount_orig`
+    这种内部键给用户看。标签直接取导入字段表（与「台账修改」表单同一份来源），
+    不另建一份映射。
+    """
+    try:
+        from api.imports import api_import_fields
+        fs = (api_import_fields({"pool": pool}) or {}).get("fields") or []
+        return {str(f.get("key")): str(f.get("label")) for f in fs
+                if f.get("key") and f.get("label")}
+    except Exception:
+        return {}
 
 
 def _node_index(row: dict | None) -> list[dict]:

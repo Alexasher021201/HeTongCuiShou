@@ -47,7 +47,11 @@ dashboard:
   output: dashboard/index.html
   snapshot_on_patrol: true
 ima:
-  enabled: true
+  # 2026-12-10 用户口径：后续不再使用 ima 知识库，停用。
+  #   · 巡检里的「镜像同步」会直接跳过（run_sync_and_audit 读的就是这个开关）；
+  #   · 知识库检索回退本地向量库（ima_vector_search 本来就失败降级，不影响问答）；
+  #   · 代码（core/ima_sync.py）保留不删，将来要恢复把 enabled 改回 true 即可。
+  enabled: false
   role: [knowledge_rag, archive_mirror]
   direction: local_to_ima_only    # 单向，权威源在本地（D7）
   audit_weekly: true

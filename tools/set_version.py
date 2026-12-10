@@ -33,9 +33,8 @@ def read_version() -> str:
 def target_files(version: str) -> list[tuple[Path, str, str]]:
     """[(文件, 旧内容正则, 新内容)] —— 每处只替换版本号本身，不碰其他内容。"""
     return [
-        (ROOT / "server.py",
-         r'APP_VERSION = "\d+\.\d+\.\d+"',
-         f'APP_VERSION = "{version}"'),
+        # 2026-12-10：server.py 的 APP_VERSION 已改成 `APP_VERSION = version`（启动时读 version.txt），
+        # 不再需要本脚本写死 —— 写进去反而破坏「只有一个源」的约定。
         (ROOT / "web" / "index.html",
          r"合同催收管理系统 \d+\.\d+\.\d+",
          f"合同催收管理系统 {version}"),

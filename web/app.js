@@ -1034,6 +1034,17 @@ async function renderAcContractOptions() {
   acContractSyncText();          // 2026-12-09：把选中项回显到搜索框
 }
 
+/* 2026-12-10：作战台的日期框要绑 .dt-face（否则 input 被 pointer-events:none 挡着，点不动）；
+ * 池下拉要补文本。两件都等 DOM 就绪再做。 */
+(function initWorkbenchBits() {
+  function go() {
+    try { bindDatePlaceholder(document.querySelector("#view-workbench")); } catch (e) {}
+    try { fillPoolSelects(); } catch (e) {}
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go);
+  else go();
+})();
+
 /* ---------- 动作留痕「合同」可搜索（2026-12-09 用户口径）----------
  * 原来是原生 select 塞全量几百条，滚轮要滚很久。现在改成输入框 + 候选菜单：
  *   · 输入档案编号或项目名称都能筛（两边一起匹配，最多列 60 条）；
@@ -1331,10 +1342,15 @@ async function sendAgent(text) {
             live.classList.add(evt.ok ? "ok" : "warn");
             if (!evt.ok) live.querySelector("span").textContent += "（这一步没成功）";
           }
-          if (evt.rows && evt.rows.length) {
-            rowsEl.innerHTML = agRowsTable(evt.rows, evt.total);
-            agBindLinks(rowsEl);
-          }
+        } else if (evt.type === "detail") {
+          rowsEl.innerHTML = agDetailCard(evt.data || {});
+          agBindDetail(rowsEl);
+          el._detail = evt.data || {};
+          el._rows = null;
+        } else if (evt.type === "rows" && evt.rows && evt.rows.length) {
+          rowsEl.innerHTML = agRowsTable(evt.rows, evt.total);
+          agBindLinks(rowsEl);
+          el._rows = evt.rows; el._total = evt.total;
         } else if (evt.type === "file") {
           if (evt.url) filesEl.insertAdjacentHTML("beforeend", agFileCard(evt));
         } else if (evt.type === "final") {
@@ -1378,7 +1394,7 @@ function handleAgentFinal(d, el, stepsEl, textEl, cardEl, finishSteps, question)
   if (d.ok) {
     finishSteps();
     textEl.innerHTML = mdToHtml(d.text || "（没有内容）");
-    attachCopyBtn(el, d.text || "", text);
+    attachCopyBtn(el, d.text || "", question);   // 参数名是 question，写 text 会 undefined（同一 bug 第二处）
     chatHistPush("assistant", d.text || "");
     // 同步进模型上下文（原来只写本地存储、没进 CHAT_HISTORY，等于下一轮还是失忆）
     CHAT_HISTORY.push({ role: "assistant", content: d.text || "" });
@@ -1596,6 +1612,71 @@ function agMoney(v) {
   return isFinite(n) && String(v).trim() !== ""
     ? n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : (v || "");
+}
+
+/* 单份合同详情卡（2026-12-10）：与独立页同款结构与 class，样式在 styles.css 里另有一份 */
+const AG_EXTRA_CN = { contract_id: "合同编号", contract_no: "档案编号", district: "区",
+                      zone: "所属片区", status: "合同状态", paid_amount: "已回款金额",
+                      amount: "实际合同额", name: "项目名称", counterparty: "业主",
+                      progress: "项目进度", sign_date: "签订日期", acceptance_date: "竣工验收日" };
+const AG_NODE_ST = { PAID: "已付", UNPAID: "未付", PART: "部分", PARTIAL: "部分",
+                     WAIT: "待付", CANCEL: "作废", "": "—" };
+
+function agDetailCard(data) {
+  const c = (data && data.contract) || {};
+  const L = (data && data.labels) || {};
+  const nodes = (data && data.nodes) || [];
+  const key = ["contract_id", "name", "counterparty", "district", "zone", "amount",
+               "paid_amount", "progress", "sign_date", "acceptance_date", "status"];
+  const money = ["amount", "amount_orig", "amount_cy", "paid_amount", "unpaid_by_contract",
+                 "unpaid_by_invest", "invoice_unpaid"];
+  const fmt = (k, v) => {
+    const s = String(v == null ? "" : v).trim();
+    if (!s || s === "/" || s === "-") return "—";
+    if (money.indexOf(k) >= 0) {
+      const n = Number(s.replace(/,/g, ""));
+      if (isFinite(n)) return n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    return s;
+  };
+  const label = (k) => L[k] || agField(k) || AG_EXTRA_CN[k] || k;
+  const kv = (k, v) => `<div class="dl-kv ${money.indexOf(k) >= 0 ? "money" : ""}">`
+    + `<span class="dl-k">${esc(label(k))}</span><span class="dl-v">${esc(fmt(k, v))}</span></div>`;
+  const shown = key.filter(k => k in c).map(k => kv(k, c[k])).join("");
+  const rest = Object.keys(c).filter(k => key.indexOf(k) < 0 && k !== "id" && k !== "nodes"
+                    && String(c[k] || "").trim() !== "" && String(c[k]) !== "/");
+  const nodeRows = nodes.length
+    ? `<div class="dl-sec">应收节点 ${nodes.length} 个</div>
+       <table class="dl-tbl"><thead><tr><th>节点</th><th>名称</th><th class="num">金额</th>
+       <th class="num">已收</th><th>应付日</th><th>状态</th></tr></thead><tbody>`
+      + nodes.map(n => `<tr><td>${esc(n.node_no || "")}</td><td>${esc(n.desc || "")}</td>`
+          + `<td class="num">${esc(fmt("amount", n.amount))}</td>`
+          + `<td class="num">${esc(fmt("paid_amount", n.paid_amount))}</td>`
+          + `<td>${esc(n.due_date || "—")}</td>`
+          + `<td>${esc(AG_NODE_ST[String(n.status || "").toUpperCase()] || n.status || "—")}</td></tr>`).join("")
+      + `</tbody></table>`
+    : `<div class="dl-sec">还没有应收节点</div>`;
+  return `<div class="dl-card">
+      <div class="dl-hd"><b>${esc(c.contract_id || "")}</b><span>${esc(c.name || "")}</span></div>
+      <div class="dl-grid">${shown}</div>
+      ${nodeRows}
+      <div class="dl-more">
+        <button type="button" class="dl-toggle">全部字段（${rest.length} 项）</button>
+        <div class="dl-grid dl-rest">${rest.map(k => kv(k, c[k])).join("")}</div>
+      </div>
+      <div class="dl-ft">收款明细 ${data.payment_count || 0} 笔 · 催收动作 ${data.action_count || 0} 条</div>
+    </div>`;
+}
+
+function agBindDetail(box) {
+  box.querySelectorAll(".dl-toggle").forEach(b => {
+    b.addEventListener("click", () => {
+      const m = b.closest(".dl-more");
+      m.classList.toggle("open");
+      b.textContent = m.classList.contains("open") ? "收起字段"
+        : "全部字段（" + m.querySelectorAll(".dl-kv").length + " 项）";
+    });
+  });
 }
 
 function agRowsTable(rows, total) {
@@ -6859,6 +6940,7 @@ async function loadPools(force) {
     POOL_CAN_MANAGE = d.can_manage === true;
     POOL_COMPANY_ID = String(d.company_id || "");
     POOLS_LOADED = true;
+    try { fillPoolSelects(); } catch (e2) {}     // 池名到位 → 立刻回填所有池下拉
   } catch (e) {
     // 2026-11-27：原来兜底塞两个假名字（「池1 / 池2」）。池名现在只认库里的，
     // 假名字会和真实池名撞车（线上某企业的池真的叫「池1」），也会让自检误判。
@@ -6941,6 +7023,21 @@ function poolName(key) {
 }
 /* 池的短名：去掉末尾「池」字，给菜单按钮这种窄位用（「润达池」→「润达」）。
  * 2026-11-27：和 poolName 一样只读 POOLS，不在任何地方写死中文池名。 */
+/* 2026-12-10 用户口径：催收作战台的「选择池」点开啥都没有 —— 池名改成动态（只认库里的
+ * pool.name）之后，HTML 里那几处 `<option value="ledger"></option>` 的文本一直是空的，
+ * 没有任何代码去填。这里统一按 value 补文本，所有池下拉（队列/动作留痕/动作日志/删除/导入/登记）一起生效。 */
+function fillPoolSelects() {
+  ["#cq-pool", "#ac-pool", "#alc-pool", "#del-pool", "#ed-pool", "#ct-pool", "#lg-scope"].forEach(function (sel) {
+    const el = document.querySelector(sel);
+    if (!el) return;
+    Array.prototype.forEach.call(el.options || [], function (o) {
+      if (o.value !== "ledger" && o.value !== "main") return;
+      const nm = poolName(o.value);
+      if (nm && String(o.textContent || "").trim() !== nm) o.textContent = nm;
+    });
+  });
+}
+
 function poolShort(key) {
   return poolName(key).replace(/池$/, "");
 }
@@ -11315,6 +11412,19 @@ function backendStaleBanner(msg) {
       const canDrafts = caps ? (caps.drafts !== false) : true;          // 文书工作台
       const canNoticeSuper = caps ? (caps.notice_super !== false) : true; // 发通知勾"超级管理员"
       window.CAPS = caps || {};
+      /* 2026-12-10 用户口径：从 agent 页返回 SaaS 时，左侧「系统与设置」会先冒出来半秒再消失。
+       * 原因：菜单是 HTML 里写死的，caps（权限）要等 /api/me 回来才移除 super-only 元素。
+       * 现在改成 CSS 默认藏（body:not(.caps-ready) .super-only），拿到 caps 才解锁 ——
+       * 超管是"稍晚出现"，普通用户是"从头到尾看不见"，都不会闪。 */
+      document.body.classList.add("caps-ready");
+      /* 2026-12-10：所有"按权限才可见"的块，caps 到达前由 CSS 一律藏住
+       * （data-caps 标记 + body 类解锁），避免刷新后半秒内闪出来。
+       * 3 秒兜底只加 caps-ready —— 万一 /api/me 挂了，设置页/文书/写入口仍然藏住，
+       * 宁可超管临时点不到，也不能让普通用户摸进账号管理或改数据。 */
+      if (canSystem) document.body.classList.add("caps-sys");
+      if (canDrafts) document.body.classList.add("caps-drafts");
+      if (canImport) document.body.classList.add("caps-import");
+      if (canWrite) document.body.classList.add("caps-write");
       // 2026-11-10：巡检是系统级动作（全库输出），只给超管 —— 其他人连按钮都不显示，
       // 免得点了弹「只对超级管理员开放」。
       if (!canSuperOnly) {
@@ -11329,8 +11439,9 @@ function backendStaleBanner(msg) {
       window.CAN_WRITE = canWrite;
       document.body.classList.toggle("no-write", !canWrite);
       if (!canWrite) {
+        // 2026-12-10：删除合同也属于写入口（原来漏了，只读身份能看到按钮，点了才 403）
         ["#imp-card", "#ed-card", "#ct-card",
-         "#lg-open-imp", "#lg-open-ct", "#lg-open-ed"].forEach(function (sel) {
+         "#lg-open-imp", "#lg-open-ct", "#lg-open-ed", "#lg-open-del"].forEach(function (sel) {
           const el = document.querySelector(sel);
           if (el) el.remove();
         });
@@ -11341,19 +11452,18 @@ function backendStaleBanner(msg) {
         const edBtn = $("#ed-save");
         const edCard = edBtn && edBtn.closest(".card");
         if (edCard) edCard.remove();
-        // 2026-11-10 用户口径：**片区经理/项目负责人**看不到文书工作台（整页隐藏）。
-        // 2026-11-16：判据改为后端下发的 caps.drafts（原来是前端自带一份角色名单，
-        // 两份名单漂移过一次，领导点 AI 被拦就是同类问题）。
-        if (!canDrafts) {
-          const dnav = document.querySelector('.nav-item[data-view="drafts"]');
-          if (dnav) dnav.remove();
-          const dview = $("#view-drafts");
-          if (dview) dview.remove();
-          const curNav = document.querySelector(".nav-item.active");
-          if (!curNav || curNav.dataset.view === "drafts") {
-            const chat = document.querySelector('.nav-item[data-view="chat"]');
-            if (chat) chat.click();
-          }
+      }
+      /* 2026-12-10 修：这段原来**嵌在 `if (!canWrite)` 里面** —— 只有"只读身份"才会走到。
+       * 万一以后出现"能写但不能看文书"的角色，文书工作台就永远收不掉。现在独立判断。 */
+      if (!canDrafts) {
+        const dnav = document.querySelector('.nav-item[data-view="drafts"]');
+        if (dnav) dnav.remove();
+        const dview = $("#view-drafts");
+        if (dview) dview.remove();
+        const curNav = document.querySelector(".nav-item.active");
+        if (!curNav || curNav.dataset.view === "drafts") {
+          const chat = document.querySelector('.nav-item[data-view="chat"]');
+          if (chat) chat.click();
         }
       }
 
@@ -11423,6 +11533,122 @@ function backendStaleBanner(msg) {
  * 做法：所有带 data-tf 的表格单元格可点 → 弹出只读浮层，标题=列名，正文=完整文本。
  * 注意：不能抢掉单元格里的既有控件（链接/按钮/下拉/勾选框/备注按钮/节点按钮）。
  */
+/* ============ 合同详情（2026-12-10 用户口径）============
+ * 台账**双击一行** → 打开这份合同的完整详情，样式同「台账修改」，但**全部只读**。
+ * 单击仍然是"选中这一行"（行高亮），不弹任何浮层。
+ * 数据：`/api/edit_field_set`（只读调用，不改任何东西） 拿全部栏位 + 合同 brief 里的节点。
+ * 同一份数据也是给 agent 用的接口（GET /api/contract_detail），前端这里只是先消费它。
+ */
+async function openContractDetail(pool, cid, ref) {
+  const card = $("#cd-card");
+  if (!card || !cid) return;
+  lgModalOpen("#cd-card", "合同详情（只读）");
+  $("#cd-cid").textContent = "读取中…";
+  $("#cd-name").textContent = "";
+  $("#cd-body").innerHTML = '<div class="muted" style="padding:8px 0">正在读取…</div>';
+  try {
+    const p = String(pool || "ledger");
+    const d = await api((p === "main" ? "/api/rm_edit_field_set" : "/api/edit_field_set"),
+                        {contract_id: cid});
+    if (!d.ok) throw new Error(d.error || "读取失败");
+    const fields = (d.all_fields && d.all_fields.length) ? d.all_fields : [];
+    const vals = d.values || {};
+    const labels = d.labels || {};
+    $("#cd-cid").textContent = contractLabel(d.contract_id || cid);
+    $("#cd-name").textContent = String(vals.name || "");
+    const _c = (function () { try { return contractOf(p, ref || "", cid) || {}; } catch (e) { return {}; } })();
+    const rows = fields.map(function (f) {
+      // 2026-12-10：「所属片区」不再露出（片区已并入区），详情里也一致
+      if (f.key === "zone") return "";
+      const lab = f.label || labels[f.key] || f.key;
+      let raw = vals[f.key];
+      // 「区」这一栏在源表里是动态列（x8），很多行为空 —— 用合同主档的 district 兜底，
+      // 否则详情里「区」是「—」而「所属片区」却有值，两个口径打架。
+      if (String(lab).trim() === "区" && (raw == null || raw === "")) raw = _c.district;
+      if (raw == null || raw === "") {
+        return '<div class="cd-row"><span class="k">' + esc(lab) + '</span>'
+          + '<span class="v muted">—</span></div>';
+      }
+      // 金额列按「¥123,273.00」显示（与台账同一套 fmtY），别在这里吐裸数字
+      const isMoney = LG_MONEY_KEYS.has(f.key);
+      const v = isMoney ? fmtY(raw) : String(raw);
+      return '<div class="cd-row"><span class="k">' + esc(lab) + '</span>'
+        + '<span class="v">' + esc(v) + "</span></div>";
+    }).join("");
+    // 节点（只读列表）
+    let nodesHtml = "";
+    try {
+      const c = contractOf(p, ref || "", cid);
+      const ns = visibleNodes((c || {}).nodes || []);
+      nodesHtml = ns.length
+        ? '<div class="cd-sec">应收节点（' + ns.length + "）</div>"
+          + '<table class="cd-nodes"><thead><tr><th>节点</th><th>金额</th><th>已收</th><th>应付日</th><th>状态</th></tr></thead><tbody>'
+          + ns.map(function (n) {
+              return "<tr><td>" + esc(dispNodeId(n.node_id) + " · " + (n.desc || "")) + "</td>"
+                + "<td>" + fmtY(n.amount) + "</td><td>" + fmtY(n.paid_amount) + "</td>"
+                + "<td>" + esc(n.due_date || "—") + "</td><td>" + esc(n.status || "—") + "</td></tr>";
+            }).join("") + "</tbody></table>"
+        : '<div class="cd-sec">应收节点</div><div class="muted">（该合同还没有明细节点）</div>';
+    } catch (e) {}
+    /* 2026-12-10 用户口径：详情里要能看到逾期状态，而且和单击浮层一样给出完整说明
+     * （「逾期 1290 天（保修期 2 年，已扣除）· 判定原因」），不能只写"逾期"两个字。 */
+    let ovdHtml = "";
+    try {
+      const _st = _c.overdue_status, _d = _c.overdue_days_new;
+      if (_st) {
+        const pair = ovdCellCompact(_st, _d, _c.overdue_reason, _c.overdue_days_basis);
+        const tmp = document.createElement("div");
+        tmp.innerHTML = pair[1] || "";
+        const bd = tmp.querySelector("[data-ovd-full]");
+        const full = bd ? String(bd.getAttribute("data-ovd-full") || "") : String(pair[0] || "");
+        ovdHtml = '<div class="cd-ovd"><span class="k">逾期状态</span>'
+          + '<span class="v">' + (pair[1] || "—")
+          + (full && full !== pair[0] ? ' <span class="cd-ovd-full">' + esc(full) + "</span>" : "")
+          + "</span></div>";
+      }
+    } catch (e) {}
+    $("#cd-body").innerHTML = ovdHtml + '<div class="cd-grid">' + rows + "</div>" + nodesHtml;
+  } catch (e) {
+    $("#cd-cid").textContent = cid;
+    $("#cd-body").innerHTML = '<div class="muted">读取失败：' + esc(e.message || e) + "</div>";
+  }
+}
+/* 催收队列的行只有源表列（没有档案编号），靠「项目名称」反查当前池的合同。
+ * 快照里可能留着已删除的历史项目 —— 对不上就明确提示，不静默失败。 */
+function cqRowContract(tr) {
+  const cols = (F_CQ && F_CQ.cols) || [];
+  const i = cols.indexOf("项目名称");
+  if (i < 0) return null;
+  const td = tr.children[i];
+  const nm = td ? String(td.textContent || "").trim() : "";
+  if (!nm) return null;
+  const pool = cqPoolNow();
+  const list = pool === "main" ? POOL_CONTRACTS : CONTRACTS;
+  return (list || []).find(function (x) { return String(x.name || "").trim() === nm; }) || null;
+}
+/* 双击行 → 详情（2026-12-10 用户口径：催收队列与台账保持同一个交互）。
+ * 单击由全局 click 委托负责选中（rowHlMark），两者互不干扰。 */
+document.addEventListener("dblclick", function (e) {
+  if (e.target.closest("button,a,input,select,label,textarea")) return;   // 控件上的双击不算
+  const cqtr = e.target.closest && e.target.closest("#cq-table tbody tr");
+  if (cqtr) {
+    const c = cqRowContract(cqtr);
+    if (!c) { toast("队列里这条对不上台账合同（快照里可能留着已删除的项目）", "err"); return; }
+    openContractDetail(cqPoolNow(), c.contract_id, c.id);
+    return;
+  }
+  const tr = e.target.closest && e.target.closest("#lg-contracts tbody tr, #rm-contracts tbody tr");
+  if (!tr) return;
+  const b = tr.querySelector("[data-node-cid]");
+  if (!b) return;
+  const pool = tr.closest("#rm-contracts") ? "main" : "ledger";
+  openContractDetail(pool, b.getAttribute("data-node-cid"),
+                     b.getAttribute("data-node-ref") || "");
+});
+
+/* 单击弹「看全文」浮层的总开关（2026-12-10 关闭，见下方委托里的说明） */
+const CELL_POP_ENABLED = false;
+
 const cellPopEl = () => $("#cell-pop");
 function closeCellPop() {
   const p = cellPopEl();
@@ -11450,6 +11676,11 @@ document.addEventListener("click", function (e) {
 
   const td = e.target.closest("td");
   if (!td) return;
+  /* 2026-12-10 用户口径：「把单击跳出白色框的功能关了」。
+   * 所有表格单击都不再弹「看全文」小浮层 —— 完整信息改由**双击行**打开「合同详情」查看
+   * （台账/催收队列都支持，且详情里含逾期天数与判定原因，信息比浮层全）。
+   * 保留下面整套实现与 closeCellPop，将来要恢复把开关改回 true 即可。 */
+  if (!CELL_POP_ENABLED) return;
   // 2026-12-01：空表提示行只是背景文字，点了不该弹「看全文」
   if (td.classList.contains("tf-empty")) return;
   const table = td.closest("table[data-tf]");
@@ -11472,6 +11703,10 @@ document.addEventListener("click", function (e) {
   /* 2026-12-01 用户口径：「整个智能工作台部分所有点击具体列的某一项都别弹出小菜单了
    * （除了逾期那一栏）」。首页合同概况与今日待办都按这条走 —— 只有表头含「逾期」的列
    * 保留浮层（那里要看「逾期 1290 天（保修期 2 年，已扣除）」的完整文案）。 */
+  /* 2026-12-10 用户口径：台账两池单击**不再弹「看全文」小浮层** —— 单击＝选中这一行（行高亮），
+   * 双击才打开完整详情（见 bindLedgerRowDblClick）。这里直接放行，避免"点一下冒个框"打断操作。 */
+  if (table.id === "lg-contracts" || table.id === "rm-contracts") return;
+
   const _isHomeTable = (table.id === "wb-contracts" || table.id === "dash-alerts");
   if (_isHomeTable) {
     const _hr = table.querySelector("thead tr");
@@ -12098,3 +12333,6 @@ document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") close();
   });
 })();
+
+/* caps 兜底：/api/me 超时或失败时，3 秒后无条件解锁菜单（宁可多显示，也不能永久空白）。 */
+setTimeout(function () { document.body.classList.add("caps-ready"); }, 3000);

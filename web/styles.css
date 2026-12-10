@@ -2705,7 +2705,8 @@ body.no-write .ro-tip {
 .node-pop .pay-amt { padding-right: 0; }
 
 /* 导入 / 登记 弹窗（2026-11-19） */
-#imp-card, #ct-card, #ed-card { display: none; }      /* 默认收进弹窗，页面上不再常驻 */
+#imp-card, #ct-card, #ed-card, #del-card, #cd-card { display: none; }   /* 默认收进弹窗，页面上不再常驻 */
+/* 2026-12-10：删除合同卡原来漏在这条规则外面，挪进台账页后就常驻在表格下面（用户截图里那块残留） */
 .lg-modal {
   /* 2026-11-23：居中原来是 left:50% + translateX(-50%)，但带 transform 的祖先
    * 会成为 position:fixed 后代的包含块 —— 弹窗里的片区下拉会跟着整体右移、不对齐按钮。
@@ -3209,3 +3210,83 @@ h5.md-h, h6.md-h { font-size: 13px; color: var(--ink-2); }
 /* 悬浮面板的「重发」（2026-12-10） */
 .msg-retry { margin-left: 6px; color: var(--brand); border-color: #cddcf8; }
 .msg-retry:hover { background: var(--brand-soft); }
+
+/* ============ 合同详情（只读，2026-12-10）============
+ * 台账双击行打开。布局同「台账修改」：左标签右值，两列栅格，全部只读。 */
+#cd-card .cd-head { padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+#cd-card .cd-cid { font-size: 13px; color: var(--ink-3); }
+#cd-card .cd-name { font-size: 16px; font-weight: 600; margin-top: 2px; }
+#cd-card .cd-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 32px; margin-bottom: 8px;
+}
+/* 2026-12-10 用户口径：「不同字段上下隔开一些」—— 行高 13→14、上下 padding 6→12、行距 1.6 */
+#cd-card .cd-row {
+  display: flex; gap: 14px; align-items: flex-start;
+  padding: 12px 0; border-bottom: 1px dashed #eef1f6;
+  font-size: 13.5px; line-height: 1.65;
+}
+#cd-card .cd-row .k { flex: none; width: 140px; color: var(--ink-3); }
+#cd-card .cd-row .v { flex: 1; min-width: 0; color: var(--ink); word-break: break-all; }
+#cd-card .cd-sec { margin: 16px 0 8px; font-size: 13px; font-weight: 600; }
+#cd-card .cd-nodes { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+#cd-card .cd-nodes th, #cd-card .cd-nodes td {
+  text-align: left; padding: 6px 8px; border-bottom: 1px solid #eef1f6; white-space: nowrap;
+}
+#cd-card .cd-nodes th { color: var(--ink-3); font-weight: 500; }
+@media (max-width: 900px) { #cd-card .cd-grid { grid-template-columns: 1fr; } }
+
+/* 详情弹窗顶部「逾期状态」行（2026-12-10）：胶囊 + 完整说明，与单击浮层同一份文案 */
+#cd-card .cd-ovd {
+  display: flex; gap: 14px; align-items: baseline;
+  padding: 4px 0 14px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+}
+#cd-card .cd-ovd .k { flex: none; width: 140px; color: var(--ink-3); }
+#cd-card .cd-ovd .v { flex: 1; min-width: 0; }
+#cd-card .cd-ovd-full { color: var(--ink-2); font-size: 12.5px; margin-left: 6px; }
+
+/* caps 未到达前，超管专属菜单/按钮先藏起来（2026-12-10：修"返回 SaaS 时系统与设置闪一下"） */
+body:not(.caps-ready) .super-only { display: none !important; }
+
+/* 2026-12-10：caps 未到达前，按权限才可见的整块（系统与设置菜单 + 视图）先隐藏。
+ * 之前只藏了 .super-only 子项，「系统与设置」父项本身没藏 —— 刷新后那半秒里普通用户能点进去。 */
+/* 2026-12-10 修：这条旧的「按 caps-sys 藏所有 data-caps」范围太大 —— 经营部（system=false）
+ * 会被连文书工作台/导入按钮一起藏掉。已由下面按 key 精确匹配的规则取代，这里删除。 */
+
+/* 2026-12-10：受权限控制的整块/按钮，caps 到达前一律先藏（否则刷新后半秒内会闪出来）。
+ * 值可多选（空格分隔），例如 data-caps="write import"。me 成功才按角色加对应 body 类。 */
+body:not(.caps-sys)    [data-caps~="system"],
+body:not(.caps-drafts) [data-caps~="drafts"],
+body:not(.caps-import) [data-caps~="import"],
+body:not(.caps-write)  [data-caps~="write"] { display: none !important; }
+
+/* 2026-12-10 用户口径：动作留痕两列表单左右错开 —— 左列「日期」标签带说明（两行），
+ * 右列「回执凭证」只有一行，于是同一行的输入框一高一低。统一标签区高度即可对齐。 */
+#view-workbench .grid-2 > .field { display: flex; flex-direction: column; }
+#view-workbench .grid-2 > .field > label.f { min-height: 40px; }
+#view-workbench .grid-2 > .field > :last-child { margin-top: auto; }
+
+/* 单份合同详情卡（2026-12-10）：与独立页 agent.css 同款，这里再放一份给面板用 */
+.dl-card { border: 1px solid var(--line, #e5e7eb); border-radius: 10px; background: #fff;
+           padding: 12px 14px; margin: 8px 0; }
+.dl-hd { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 10px; }
+.dl-hd b { font-size: 14px; }
+.dl-hd span { color: #6b7280; font-size: 13px; }
+.dl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px 16px; }
+.dl-kv { display: flex; gap: 6px; font-size: 12.5px; line-height: 1.7; min-width: 0; }
+.dl-k { color: #6b7280; flex: 0 0 auto; }
+.dl-v { color: #111827; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.dl-kv.money .dl-v { white-space: nowrap; }
+.dl-sec { margin: 12px 0 6px; font-size: 12px; color: #6b7280; font-weight: 600; }
+.dl-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.dl-tbl th { text-align: left; font-weight: 500; color: #6b7280; padding: 4px 8px;
+             border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
+.dl-tbl td { padding: 4px 8px; border-bottom: 1px solid #f3f4f6; }
+.dl-tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
+.dl-more { margin-top: 10px; }
+.dl-toggle { border: 1px solid #e5e7eb; background: #fff; color: #6b7280;
+             border-radius: 8px; font-size: 12px; padding: 3px 10px; cursor: pointer; }
+.dl-rest { display: none; margin-top: 8px; }
+.dl-more.open .dl-rest { display: grid; }
+.dl-ft { margin-top: 10px; font-size: 12px; color: #6b7280; }

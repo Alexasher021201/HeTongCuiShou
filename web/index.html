@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>合同催收管理系统 1.2.210</title>
+<title>合同催收管理系统 1.2.214</title>
 <link rel="stylesheet" href="/styles.css">
 <link rel="icon" href="data:,">   <!-- 空图标：避免浏览器自动请求 /favicon.ico 在控制台留下 404 -->
 <script src="/vendor/echarts.min.js"></script>
@@ -20,23 +20,26 @@
     <div class="nav-item" data-view="ledger"><span class="dot"></span>台账与数据</div>
     <div class="nav-item" data-view="workbench"><span class="dot"></span>催收作战台</div>
     <div class="nav-item" data-view="dashboard"><span class="dot"></span>驾驶舱看板</div>
-    <div class="nav-item" data-view="drafts"><span class="dot"></span>文书工作台</div>
+    <div class="nav-item" data-view="drafts" data-caps="drafts"><span class="dot"></span>文书工作台</div>
     <!-- 2026-12-09 用户口径：独立智能体页（/agent）入口从第二行挪到文书工作台下面。
          data-href＝"跳出去"，不走 SPA 视图切换。 -->
     <div class="nav-item" data-href="/agent" title="在新标签打开全屏智能体"><span class="dot"></span>智能体（全屏）</div>
     <!-- 系统与设置：2026-11-28 页面化。子项 = 独立页面，不再 scrollIntoView 到同一张长页 -->
-    <div class="nav-group open" data-group="settings">
+    <!-- 2026-12-10：加 data-caps="system" —— caps 到达前整组隐藏（见 styles.css），
+         否则刷新后那半秒里普通用户能点进「系统与设置」（实测能进去，只是数据读失败）。 -->
+    <div class="nav-group open" data-group="settings" data-caps="system">
       <div class="nav-item" data-view="settings"><span class="dot"></span>系统与设置<span class="nav-caret" aria-hidden="true"></span></div>
       <nav class="nav-sub" id="nav-sub-settings" aria-label="设置页面">
         <div class="nav-sub-item active" data-settings-page="perm" data-target="set-perm">权限分配</div>
         <div class="nav-sub-item super-only" data-settings-page="model" data-target="set-model">模型通道</div>
-        <div class="nav-sub-item super-only" data-settings-page="ima" data-target="set-ima">ima 知识库</div>
+        <!-- 2026-12-10：ima 已停用（config.yaml ima.enabled=false），入口隐藏；面板保留，要恢复删掉 style 即可 -->
+        <div class="nav-sub-item super-only" data-settings-page="ima" data-target="set-ima" style="display:none">ima 知识库</div>
         <div class="nav-sub-item" data-settings-page="vector" data-target="set-vector">向量通道</div>
         <div class="nav-sub-item" data-settings-page="audit" data-target="set-audit">操作日志</div>
         <div class="nav-sub-item super-only" data-settings-page="provider" data-target="set-provider">Provider 诊断</div>
       </nav>
     </div>
-    <div class="sidebar-foot"><span id="foot-version">v1.2.210</span></div>
+    <div class="sidebar-foot"><span id="foot-version">v1.2.214</span></div>
   </aside>
   <div class="nav-scrim" id="nav-scrim" hidden></div>
 
@@ -178,7 +181,9 @@
           <!-- 催收队列是作战台首屏，比通用 .scroll 的 420px 更高；.scroll 的 max-height 会压回 420，两处都要写 -->
           <div class="scroll" id="cq-scroll" style="margin-top:12px;max-height:520px"><table id="cq-table"></table></div>
         </div>
-        <div class="card">
+        <!-- 2026-12-10：只读身份（片区/项目负责人/领导）不该看到登记表单 —— 后端会 403，
+             前端也不该露。整卡按 caps.write 控制。 -->
+        <div class="card" data-caps="write">
           <h3>动作留痕</h3>
           <div class="row" style="align-items:flex-end;margin-bottom:10px">
             <div class="field" style="min-width:200px;margin:0"><label class="f">选择池</label>
@@ -308,11 +313,11 @@
             <label class="f">当前池</label>
             <select id="lg-scope"></select>
           </div>
-          <button class="btn" id="lg-open-imp" type="button" title="导入 Excel / CSV">导入数据</button>
-          <button class="btn" id="lg-open-ct" type="button" title="手工登记一份合同">新增登记</button>
-          <button class="btn" id="lg-open-ed" type="button" title="修改台账里已有合同的栏目">台账修改</button>
+          <button class="btn" id="lg-open-imp" data-caps="import" type="button" title="导入 Excel / CSV">导入数据</button>
+          <button class="btn" id="lg-open-ct" data-caps="write" type="button" title="手工登记一份合同">新增登记</button>
+          <button class="btn" id="lg-open-ed" data-caps="write" type="button" title="修改台账里已有合同的栏目">台账修改</button>
           <!-- 2026-12-09 用户口径：删除合同做成正式入口（原来只能进库删） -->
-          <button class="btn" id="lg-open-del" type="button" title="删除一份合同（连带节点与收款，需二次确认）"
+          <button class="btn" id="lg-open-del" data-caps="write" type="button" title="删除一份合同（连带节点与收款，需二次确认）"
                   style="color:#c0392b;border-color:#e6b8b3">删除合同</button>
         </div>
         <!-- 润达池：**只有经营部/超级管理员可见**（2026-10-23 用户口径）；
@@ -363,7 +368,7 @@
           <div class="tf-pager" id="rm-pager" data-tf-pager="rm"></div>
         </div>
         <div id="extra-pools"></div>
-        <div class="card" id="imp-card">
+        <div class="card" id="imp-card" data-caps="import">
           <h3>导入数据<span class="hint">Excel / CSV / TSV 批量导入 · 中文表头自动识别 · 按行追加，不覆盖已有数据</span></h3>
           <div class="row" style="align-items:flex-end;margin-bottom:10px">
             <div class="field" style="min-width:200px;margin:0"><label class="f">选择池</label>
@@ -449,11 +454,48 @@
             </div>
             <div class="muted" id="ed-extras" style="margin-top:8px;line-height:1.8"></div>
           </div>
+          <!-- 合同详情（2026-12-10）：台账**双击行**打开，只读 —— 与台账修改同一批栏位，但全部不可编辑。
+               数据走 /api/edit_field_set（只读调用，无副作用）+ 合同 brief 里的节点。 -->
+          <div class="card" id="cd-card" style="display:none">
+            <div class="cd-head">
+              <div class="cd-cid" id="cd-cid">—</div>
+              <div class="cd-name" id="cd-name"></div>
+            </div>
+            <div id="cd-body"></div>
+          </div>
         </div>
+          <div class="card" id="del-card">
+            <div class="row" style="justify-content:space-between;align-items:flex-start">
+              <h3 style="margin:0">删除合同<span class="hint">先检索并选中要删的合同；删除会连同它的应收节点与收款明细一起删掉，<b style="color:#c0392b">不可恢复</b></span></h3>
+              <div class="field" style="min-width:180px;margin:0"><label class="f">选择池</label>
+                <select id="del-pool">
+                  <option value="ledger"></option>
+                  <option value="main"></option>
+                </select></div>
+            </div>
+            <div class="row">
+              <select id="del-search-by" title="选择检索方式">
+                <option value="name">项目名称</option>
+                <option value="cid">项目档案编号</option>
+              </select>
+              <div class="ed-srch" id="del-srch-wrap">
+                <input id="del-search-q" autocomplete="off" placeholder="输入项目名称关键字…">
+                <div class="combo-menu ed-srch-menu" id="del-search-menu" hidden></div>
+              </div>
+              <span class="muted" id="del-search-tip"></span>
+            </div>
+            <div id="del-target" class="muted">还没有选中合同</div>
+            <div class="row" id="del-actions" hidden>
+              <button class="btn" id="del-ask" type="button"
+                      style="color:#c0392b;border-color:#e6b8b3">删除这份合同</button>
+              <span class="muted">点一下会再确认一次，确认前不会动数据</span>
+            </div>
+            <div id="del-confirm" hidden></div>
+          </div>
       </section>
 
       <!-- ================= 文书工作台 ================= -->
-      <section class="view" id="view-drafts">
+      <section class="view" id="view-drafts" data-caps="drafts">
         <div class="card">
           <h3>文书起草<span class="hint">台账取数 → 模板确定性填充 → 生成即落盘草稿库（2026-10-16 起不再做门禁校验）</span></h3>
           <div class="row app-row">
@@ -510,7 +552,7 @@
       </section>
 
       <!-- ================= 系统与设置（2026-11-28 页面化：3 组 / 7 页 / 13 单元） ================= -->
-      <section class="view" id="view-settings">
+      <section class="view" id="view-settings" data-caps="system">
         <div class="settings-shell">
 
           <section class="settings-panel active" id="set-perm" data-settings-panel="perm">
@@ -878,34 +920,6 @@
             </div>
           </section>
 
-          <div class="card" id="del-card">
-            <div class="row" style="justify-content:space-between;align-items:flex-start">
-              <h3 style="margin:0">删除合同<span class="hint">先检索并选中要删的合同；删除会连同它的应收节点与收款明细一起删掉，<b style="color:#c0392b">不可恢复</b></span></h3>
-              <div class="field" style="min-width:180px;margin:0"><label class="f">选择池</label>
-                <select id="del-pool">
-                  <option value="ledger"></option>
-                  <option value="main"></option>
-                </select></div>
-            </div>
-            <div class="row">
-              <select id="del-search-by" title="选择检索方式">
-                <option value="name">项目名称</option>
-                <option value="cid">项目档案编号</option>
-              </select>
-              <div class="ed-srch" id="del-srch-wrap">
-                <input id="del-search-q" autocomplete="off" placeholder="输入项目名称关键字…">
-                <div class="combo-menu ed-srch-menu" id="del-search-menu" hidden></div>
-              </div>
-              <span class="muted" id="del-search-tip"></span>
-            </div>
-            <div id="del-target" class="muted">还没有选中合同</div>
-            <div class="row" id="del-actions" hidden>
-              <button class="btn" id="del-ask" type="button"
-                      style="color:#c0392b;border-color:#e6b8b3">删除这份合同</button>
-              <span class="muted">点一下会再确认一次，确认前不会动数据</span>
-            </div>
-            <div id="del-confirm" hidden></div>
-          </div>
         </div>
       </section>
     </div>
@@ -944,11 +958,15 @@
     <div class="help-body">
       <div class="muted" style="margin-bottom:6px">全草稿模式 · 使用边界（详情见输入框右侧「使用须知」）</div>
       <ol>
-        <li>全草稿模式：对外动作（发函/投诉/诉讼）由人工执行后回填台账；</li>
-        <li>文书生成即入草稿库，<b>不再做金额对账与红线校验</b>，请人工核对后再用；</li>
-        <li>「上下文」注入的台账切片、手打内容、检索词均按<b>原文</b>发往所选模型通道（不做脱敏）；</li>
-        <li>守护功能（巡检 / 时效 / 利息 / 驾驶舱 / 文书填充）全部本地确定性代码，模型离线照常可用；</li>
-        <li>询问"巡检结果 / 哪些合同逾期 / 托词怎么回"即可开始。</li>
+        <li><b>AI 两种类型</b>：<b>智能模式</b>只答不动数据；<b>智能体</b>能查/改/删/导出，
+          改删前一定出<b>确认卡</b>，你点了才执行。干活的步骤会显示成「调用…」的小标签。</li>
+        <li><b>全草稿模式</b>：对外动作（发函 / 投诉 / 诉讼）仍由人工执行后回填台账，系统不代发。</li>
+        <li><b>文书生成即入草稿库</b>，不做金额对账与红线校验，请人工核对后再用。</li>
+        <li><b>数据会出网</b>：「上下文」注入的台账切片、你手打的内容、检索词，按<b>原文</b>发往所选模型通道（不做脱敏）；
+          涉密内容请先自己脱敏，或切到「知识库查询」——那条路不经过模型。</li>
+        <li><b>守护功能不依赖模型</b>：巡检 / 时效 / 利息 / 驾驶舱 / 文书填充全是本地确定性代码，断网照常可用。</li>
+        <li><b>可以直接这样问</b>：「现在一共几份合同」「润达池龙岗区有多少份逾期」「把大鹏新区的清单导出成 xlsx」
+          「业主说等审计结果怎么回」「把这份测试合同删掉」。</li>
       </ol>
     </div>
   </div>
@@ -1070,12 +1088,23 @@
                       <div class="comp-help-pop" id="comp-help-pop">
                         <div class="chp-title">AI 助手使用须知</div>
                         <ol class="chp-list">
-                          <li><b>守护功能不依赖模型。</b>巡检 / 时效 / 利息 / 驾驶舱 / 文书起草都是本地确定性代码，断网、模型离线照常可用。</li>
-                          <li><b>「上下文」会把合同数据发给模型。</b>选了某个合同后，它的台账切片（金额、对方名称、合同编号）按<b>原文</b>发往所选模型通道；不需要时切回<span class="chp-em">不携带上下文</span>即可（默认就是它）。</li>
-                          <li><b>片段检索会把你的问题发出去。</b>开启时检索词按原文走本地索引；配了 ima 凭证时会再加一路云端语义检索，返回片段一律标记【待分析数据】，仅供参考。</li>
-                          <li><b>「类型」决定按「问」还是按「查」。</b>默认 <span class="chp-em">智能模式</span>（问 DeepSeek 模型）；切成 <span class="chp-em">知识库查询</span> 后，主输入框里发的内容直接当作检索词走本地知识库，结果直接出现在对话区。</li>
-                          <li><b>文书生成后请人工核对。</b>系统自 2026-10-16 起不再做金额对账与红线校验，生成即入草稿库，金额与措辞以人工确认为准。</li>
-                          <li><b>怎么问。</b>如「当前有哪些逾期合同」「诉讼时效中断有哪些法定事由」「业主说等审计结果怎么回」。</li>
+                          <li><b>两种「类型」，能力不同。</b>
+                            <span class="chp-em">智能模式</span>＝问答：能读注入的台账摘要，但<b>不能动数据</b>；
+                            <span class="chp-em">智能体</span>＝真干活：能查台账、看明细、导出清单、改台账、删合同，
+                            改/删一律先出<b>确认卡</b>，你点了才执行。</li>
+                          <li><b>权限跟着你的账号走。</b>能看哪些合同按企业和片区裁剪；领导 / 片区经理 / 项目负责人是只读身份，
+                            智能体不会给你出现确认卡，也不会把别人的数据报给你。</li>
+                          <li><b>数据口径固定。</b>「逾期」指欠款<b>满两年</b>；不满两年算「告警」，两者不混着说；
+                            润达池、晨越池各一份台账，报数时会说明是哪个池。</li>
+                          <li><b>导出</b>支持 Excel（xlsx）/ CSV / Markdown / HTML，下载链接 2 小时内有效、需登录状态；
+                            <b>暂不支持 PDF</b>。</li>
+                          <li><b>「上下文」会把合同数据发给模型。</b>选中某个合同后，它的台账切片按<b>原文</b>发往模型通道（不做脱敏）；
+                            不需要就切回「不携带上下文」（默认）。</li>
+                          <li><b>知识检索是本地索引。</b>「片段检索」在你的业务资料里做关键词匹配（中文单字＋双字），
+                            返回的片段标【待分析数据】，仅供参考，结论以台账为准；选「知识库查询」类型时，
+                            输入框内容直接当检索词查原文、不经过模型。</li>
+                          <li><b>每条回答下有「复制 / 重发」。</b>断线、答偏了，点重发即可重跑，不用重新打字。</li>
+                          <li><b>文书生成后请人工核对。</b>生成即入草稿库，不做金额对账与红线校验，金额与措辞以人工确认为准。</li>
                         </ol>
                       </div>
                     </div>

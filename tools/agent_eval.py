@@ -56,15 +56,18 @@ def _session(user_id: str = "") -> dict:
 def _run_case(case: dict, sess: dict, provider: str) -> dict:
     calls: list[str] = []
     rows = 0
+    details = 0
     files: list[str] = []
 
     def on_event(e: dict) -> None:
-        nonlocal rows
+        nonlocal rows, details      # ⚠️ 少写一个就会 UnboundLocalError，而回调异常被编排器吞掉 → 永远数到 0
         t = e.get("type")
         if t == "call":
             calls.append(str(e.get("tool") or ""))
-        elif t == "result":
+        elif t in ("result", "rows"):
             rows += len(e.get("rows") or [])
+        elif t == "detail":
+            details += 1
         elif t == "file":
             files.append(str(e.get("filename") or ""))
 
@@ -74,7 +77,7 @@ def _run_case(case: dict, sess: dict, provider: str) -> dict:
                              history=case.get("history") or [], on_event=on_event)
     except Exception as e:                       # 跑崩了也要算失败，不能中断整轮
         r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-    return {"calls": calls, "rows": rows, "files": files,
+    return {"calls": calls, "rows": rows, "details": details, "files": files,
             "ok": bool(r.get("ok")),
             "text": str(r.get("text") or r.get("error") or ""),
             "confirm": bool(r.get("needs_confirmation")),
@@ -95,6 +98,10 @@ def _judge(case: dict, got: dict) -> list[str]:
         if name in got["calls"]:
             bad.append(f"不该调 {name}")
 
+    if case.get("expect_detail") and not got.get("details"):
+        bad.append("没推合同详情卡（detail 事件）")
+    if case.get("no_rows") and got["rows"]:
+        bad.append(f"问单份合同时又推了 {got['rows']} 行表格（用户只要这一份）")
     if case.get("min_rows") and got["rows"] < int(case["min_rows"]):
         bad.append(f"表格行数 {got['rows']} < {case['min_rows']}（界面会空着）")
     if case.get("expect_file") and not got["files"]:

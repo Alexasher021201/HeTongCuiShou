@@ -237,6 +237,84 @@ function fileCard(evt) {
   </a>`;
 }
 
+/* 单份合同详情卡（2026-12-10 用户口径）：用户点明某一份时，把他能看的字段**全列出来**，
+ * 而不是给他 20 行台账让他自己找。字段名用服务端给的 labels（含动态列），
+ * 全量字段折起来，默认只露"钱、状态、日期"这几类。 */
+const DL = "dl-key";   // 只是标记，别删（历史消息 rerender 时按它认领）
+
+function detailCard(data, opts) {
+  const c = (data && data.contract) || {};
+  const L = (data && data.labels) || {};
+  const nodes = (data && data.nodes) || [];
+  const key = ["contract_id", "name", "counterparty", "district", "zone", "amount",
+               "paid_amount", "progress", "sign_date", "acceptance_date", "status"];
+  const money = ["amount", "amount_orig", "amount_cy", "paid_amount", "unpaid_by_contract",
+                 "unpaid_by_invest", "invoice_unpaid"];
+  const fmt = (k, v) => {
+    const s = String(v == null ? "" : v).trim();
+    if (!s || s === "/" || s === "-") return "—";
+    if (money.indexOf(k) >= 0) {
+      const n = Number(s.replace(/,/g, ""));
+      if (isFinite(n)) return n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    return s;
+  };
+  // 服务端 labels 取的是「导入字段表」，contract_id/district 这类系统列不在里面 —— 兜底
+  const EXTRA_CN = { contract_id: "合同编号", contract_no: "档案编号", district: "区",
+                     zone: "所属片区", status: "合同状态", paid_amount: "已回款金额",
+                     amount: "实际合同额", name: "项目名称", counterparty: "业主",
+                     progress: "项目进度", sign_date: "签订日期", acceptance_date: "竣工验收日",
+                     id: "内部编号" };
+  const label = (k) => L[k] || FIELD_CN[k] || EXTRA_CN[k] || k;
+  const NODE_ST = { PAID: "已付", UNPAID: "未付", PART: "部分", PARTIAL: "部分",
+                    WAIT: "待付", CANCEL: "作废", "": "—" };
+  const nst = (v) => NODE_ST[String(v || "").toUpperCase()] || String(v || "—");
+
+  const kv = (k, v, cls) => `<div class="dl-kv ${cls || ""} ${money.indexOf(k) >= 0 ? "money" : ""}"><span class="dl-k">${esc(label(k))}</span>`
+    + `<span class="dl-v">${esc(fmt(k, v))}</span></div>`;
+  const shown = key.filter(k => k in c).map(k => kv(k, c[k])).join("");
+  const rest = Object.keys(c).filter(k => key.indexOf(k) < 0 && k !== "id" && k !== "nodes"
+                    && String(c[k] || "").trim() !== "" && String(c[k]) !== "/");
+  const restHtml = rest.map(k => kv(k, c[k])).join("");
+
+  const nodeRows = nodes.length
+    ? `<div class="dl-sec">应收节点 ${nodes.length} 个</div>
+       <table class="dl-tbl"><thead><tr><th>节点</th><th>名称</th><th class="num">金额</th>
+       <th class="num">已收</th><th>应付日</th><th>状态</th></tr></thead><tbody>`
+      + nodes.map(n => `<tr><td>${esc(n.node_no || "")}</td><td>${esc(n.desc || "")}</td>`
+          + `<td class="num">${esc(fmt("amount", n.amount))}</td>`
+          + `<td class="num">${esc(fmt("paid_amount", n.paid_amount))}</td>`
+          + `<td>${esc(n.due_date || "—")}</td><td>${esc(nst(n.status))}</td></tr>`).join("")
+      + `</tbody></table>`
+    : `<div class="dl-sec">还没有应收节点</div>`;
+
+  const tail = `收款明细 ${data.payment_count || 0} 笔 · 催收动作 ${data.action_count || 0} 条`;
+  const html = `<div class="dl-card">
+      <div class="dl-hd"><b>${esc(c.contract_id || "")}</b>
+        <span>${esc(c.name || "")}</span></div>
+      <div class="dl-grid">${shown}</div>
+      ${nodeRows}
+      <div class="dl-more${opts && opts.open ? " open" : ""}">
+        <button type="button" class="dl-toggle">全部字段（${rest.length} 项）</button>
+        <div class="dl-grid dl-rest">${restHtml}</div>
+      </div>
+      <div class="dl-ft">${esc(tail)}</div>
+    </div>`;
+  return html;
+}
+
+/* 详情卡里的折叠按钮（事件委托，历史重绘也不用重绑） */
+function bindDetail(box) {
+  box.querySelectorAll(".dl-toggle").forEach(b => {
+    b.addEventListener("click", () => {
+      const m = b.closest(".dl-more");
+      m.classList.toggle("open");
+      b.textContent = m.classList.contains("open")
+        ? "收起字段" : "全部字段（" + m.querySelectorAll(".dl-kv").length + " 项）";
+    });
+  });
+}
+
 function rowsTable(rows, total) {
   const head = ["合同编号", "项目名称", "业主单位", "实际合同额", "项目进度"];
   const th = head.map((h, i) => `<th${i === 3 ? ' class="num"' : ""}>${esc(h)}</th>`).join("");
@@ -303,7 +381,10 @@ function renderThread() {
     if (m.r === "user") { lastQ = m.c; wrap.appendChild(bubbleUser(m.c)); return; }
     const el = botShell();
     el.querySelector(".say").innerHTML = mdToHtml(m.c);
-    if (m.rows && m.rows.length) {
+    if (m.detail) {
+      el.querySelector(".rows").innerHTML = detailCard(m.detail);
+      bindDetail(el);
+    } else if (m.rows && m.rows.length) {
       el.querySelector(".rows").innerHTML = rowsTable(m.rows, m.total);
       bindCid(el);
     }
@@ -430,11 +511,16 @@ async function send() {
             live.classList.add(evt.ok ? "ok" : "warn");
             if (!evt.ok) live.textContent += "（没成功）";
           }
-          if (evt.rows && evt.rows.length) {
-            rowsEl.innerHTML = rowsTable(evt.rows, evt.total);
-            bindCid(rowsEl);
-            bot._rows = evt.rows; bot._total = evt.total;
-          }
+        } else if (evt.type === "detail") {
+          // 单份合同：整块详情卡，整轮不画表格
+          rowsEl.innerHTML = detailCard(evt.data || {});
+          bindDetail(rowsEl);
+          bot._detail = evt.data || {};
+          bot._rows = null;
+        } else if (evt.type === "rows" && evt.rows && evt.rows.length) {
+          rowsEl.innerHTML = rowsTable(evt.rows, evt.total);
+          bindCid(rowsEl);
+          bot._rows = evt.rows; bot._total = evt.total;
         } else if (evt.type === "file") {
           if (evt.url) {
             bot._file = { url: evt.url, filename: evt.filename, rows: evt.rows };
@@ -502,7 +588,8 @@ function handleFinal(d, bot, stepsEl, sayEl, cardEl, t0, question) {
     const s = curSession();
     // 文件/表格挂在消息元素上（send 与 handleFinal 是两个函数，不能共用局部变量）
     s.msgs.push({ r: "bot", c: d.text || "", file: bot._file || null,
-                  rows: bot._rows || null, total: bot._total || null });
+                  rows: bot._rows || null, total: bot._total || null,
+                  detail: bot._detail || null });
     saveSessions();
     return;
   }

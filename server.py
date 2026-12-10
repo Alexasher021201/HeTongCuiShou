@@ -108,6 +108,7 @@ from api.contracts import (_add_years, _alloc_cid, _api_contracts, _cell_show, _
                            _pool_sort_key, _read_csv_dicts, _retention_amount, _row_sort_key,
                            _scope_of_dir, _set_contract_progress, _std_of_header,
                            api_add_contract, api_add_pool_contract, api_contract_detail,
+                           api_contract_detail_read,
                            api_contract_nos, api_contract_search, api_pool_contracts_any,
                            api_set_pool_progress, api_set_progress, api_contract_delete)
 from api.users import _ensure_builtin_admin, api_users_save   # 账号管理（第 11 批）
@@ -448,6 +449,12 @@ RO_READONLY_ALLOW = (
     # 智能体的数据范围本来就在工具层按身份裁剪（只读身份只拿得到 L0 工具），
     # 放行这个入口不会多给任何数据权限。
     "/api/agent/chat",
+    # 2026-12-10 用户口径：项目负责人双击台账行要能看到合同详情。
+    # 详情读的是 edit_field_set（POST 但**纯读**：只回栏位与当前值，不写任何东西），
+    # 被「只读身份只能 POST 白名单接口」挡住会直接报 read-only（截图里那句）。
+    # 行级可见性仍由 _visible_cids 保证：片区账号只能读自己片区的合同。
+    "/api/edit_field_set",
+    "/api/rm_edit_field_set",
 )
 SCOPE_WRITE = "write"     # 需要写权限（只读身份不行）
 SCOPE_MANAGE = "manage"   # 超级管理员 / 企业管理员
@@ -606,6 +613,8 @@ ROUTES_GET = {
     "/api/company_requests": (SCOPE_LOGIN, lambda q: api_company_requests(q)),
     "/api/pools": (SCOPE_LOGIN, lambda q: api_pools()),
     "/api/pool_contracts": (SCOPE_LOGIN, lambda q: api_pool_contracts_any(q)),
+    # 2026-12-10：单合同只读详情（台账双击 / agent 调用），权限复用池接口的可见性裁剪
+    "/api/contract_detail": (SCOPE_LOGIN, lambda q: api_contract_detail_read(q)),
     "/api/contract_search": (SCOPE_LOGIN, lambda q: api_contract_search(q)),
     "/api/notices": (SCOPE_LOGIN, lambda q: api_notices(q)),
     "/api/libraries": (SCOPE_LOGIN, lambda q: api_libraries(q)),

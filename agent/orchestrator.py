@@ -288,6 +288,11 @@ def run(message: str, *, session: dict | None = None, provider: str = "deepseek"
     trace: list[dict] = []
     seen: dict[str, int] = {}
     ui_rows = 0          # 已推给界面的表格行数；>0 时把正文里重复的 markdown 表删掉
+    # 2026-12-10：表格行**先攒着，等这一轮结束再推**。因为"看某一份合同"时
+    # 模型常常先 ledger_list 再 contract_detail —— 先推表再收回会闪一下。
+    _rows_buf: list[dict] = []
+    _rows_total = None
+    detail_sent = False  # 这一轮推过"单份合同详情"，就不再推 20 行表
     used: dict[str, int] = {}
     tokens_in = tokens_out = 0
     export_nudged = False     # 只提醒一次，避免死循环
@@ -329,6 +334,12 @@ def run(message: str, *, session: dict | None = None, provider: str = "deepseek"
                               "再说一次就行；如果是导出，可以写「导出润达池龙岗区 xlsx」。"),
                     "steps": step, "mode": r.get("mode"), "trace": trace, "rid": rid}
         if not calls:
+            # 先决定"这一轮推不推表格"，再清理正文 —— 顺序反了会导致
+            # 正文里的 markdown 表不会被删、而界面又收到一份表格（2026-12-10 踩过）
+            # 该推表就现在推（缓冲一整轮：单份详情优先，不冗余）
+            if _rows_buf and not detail_sent:
+                ui_rows = len(_rows_buf)
+                _emit({"type": "rows", "rows": _rows_buf, "total": _rows_total})
             _text = str(r.get("text") or "").strip()
             _table_dropped = False
             if ui_rows:
@@ -385,8 +396,23 @@ def run(message: str, *, session: dict | None = None, provider: str = "deepseek"
             res = dispatch.call(name, args, session=sess, idem=f"{rid}-{step}-{sig[:8]}")
             if name == "export_contracts":
                 exported_done = True
+            # 单份合同详情：推一条 detail 事件（界面渲染成"合同详情卡"），
+            # 并且这一轮不再推表格 —— 用户问的是一份，给他 20 行表格是噪音。
+            if name == "contract_detail" and isinstance(res, dict) and res.get("contract"):
+                detail_sent = True
+                _pay = ((res.get("payments") or {}).get("payments")) or []
+                _act = ((res.get("actions") or {}).get("actions")) or []
+                _emit({"type": "detail", "step": step, "tool": name,
+                       "data": {"contract": res.get("contract") or {},
+                                "labels": res.get("labels") or {},
+                                "nodes": res.get("node_index") or [],
+                                "payment_count": len(_pay),
+                                "action_count": len(_act)}})
             _rows_now = _brief_rows(name, args, res)
-            ui_rows += len(_rows_now)
+            if _rows_now and not detail_sent:
+                _rows_buf.extend(_rows_now)
+                if isinstance(res, dict) and res.get("total"):
+                    _rows_total = res.get("total")
             # 导出类工具返回下载链接 → 单独推一条 file 事件，界面渲染成可点的卡片
             if isinstance(res, dict) and res.get("ok") and res.get("url"):
                 _emit({"type": "file", "step": step, "tool": name,
@@ -395,7 +421,7 @@ def run(message: str, *, session: dict | None = None, provider: str = "deepseek"
                        "rows": res.get("rows")})
             _emit({"type": "result", "step": step, "tool": name,
                    "ok": bool(res.get("ok", True)),
-                   "rows": _rows_now,
+                   "rows": [],           # 行统一在 final 前推，见 _rows_buf
                    "total": (res.get("total") if isinstance(res, dict) else None)})
             trace.append({"step": step, "tool": name, "ok": bool(res.get("ok", True)),
                           "ms": 0, "args_hash": sig})

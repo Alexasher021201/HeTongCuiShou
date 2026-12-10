@@ -129,5 +129,15 @@
       "contract_delete"
     ],
     "expect_confirm": true
+  },
+  {
+    "name": "单份合同看详情",
+    "why": "点明一份合同时要给整份详情卡，不能再推 20 行台账让他自己找（2026-12-10 用户口径）",
+    "message": "润达池的 CY-JL-2019-001 这份合同现在什么情况",
+    "must_call": [
+      "contract_detail"
+    ],
+    "expect_detail": true,
+    "no_rows": true
   }
 ]

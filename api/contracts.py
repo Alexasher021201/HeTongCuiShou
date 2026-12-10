@@ -1571,6 +1571,40 @@ def api_set_pool_progress(data: dict) -> dict:
     return {"ok": True, "contract_id": hit, "progress": progress}
 
 
+def api_contract_detail_read(q: dict | None = None) -> dict:
+    """GET /api/contract_detail?pool=<key>&contract_id=<编号> —— 单合同**只读**详情。
+
+    2026-12-10 用户口径：「开放一个显示详细合同的接口，后续 agent 也能调用」。
+    台账双击行就是消费它（或等价的 edit_field_set）。设计上刻意只读：
+      · 不做任何写入，不碰文件；
+      · 权限与池接口同源 —— 直接复用 `api_pool_contracts_any`，
+        超管看全部、片区账号只看自己 zones 内的合同（那边已做 `_visible_cids` 裁剪）。
+    返回 `contract` 是完整的 contract_brief（含全部源表栏 + 节点头 + 派生金额），
+    另把节点、已收/未收/回款率单独拎出来，方便 agent 少解析一层。
+    """
+    q = q or {}
+    key = str(q.get("contract_id") or q.get("id") or "").strip()
+    if not key:
+        return {"ok": False, "error": "缺少 contract_id"}
+    pool = str(q.get("pool") or "ledger").strip()
+    try:
+        d = api_pool_contracts_any({"pool": pool, "q": key, "page": 1, "limit": 50})
+    except Exception as e:
+        return {"ok": False, "error": f"读取失败：{e}"}
+    if isinstance(d, dict) and d.get("ok") is False:
+        return d                       # 池不存在 / 无权限等，原样回错误
+    rows = d.get("contracts") or []
+    hit = next((c for c in rows if str(c.get("contract_id") or "") == key), None)
+    if hit is None:
+        return {"ok": False, "error": f"合同不存在：{key}（或当前身份没有权限）"}
+    return {"ok": True, "pool": d.get("pool") or pool,
+            "contract": hit,
+            "nodes": hit.get("nodes") or [],
+            "paid": hit.get("paid_amount"), "unpaid": hit.get("unpaid"),
+            "amount": hit.get("amount"), "collect_rate": hit.get("collect_rate"),
+            "overdue_status": hit.get("overdue_status")}
+
+
 def api_add_pool_contract(data: dict) -> dict:
     """重名池新增合同：与主档同字段；编号留空 → 自动分配纯数字（001、002…，与第一个池同一套）。"""
     # 与主档同口径，只强制「项目名称」，日期/金额填了才校验、留空放行。
