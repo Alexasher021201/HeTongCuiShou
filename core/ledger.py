@@ -677,8 +677,12 @@ def contract_money(c, nodes) -> dict:
             summary = [n for n in nodes
                        if str(getattr(n, "desc", "") or "").strip() == SUMMARY_NODE_DESC
                        and str(getattr(n, "source", "") or "") != "manual"]
+            # 2026-12-11 修「纯手工合同已收翻倍」：原来这里 else 分支回落到 c.paid_amount，
+            # 但**走到这个分支就说明没有导入节点**（imported 为空），此时 c.paid_amount 本身就等于
+            # 下面 paid_manual 的和 —— 再加一遍就是双算。
+            # 实测：新建合同 10 万、节点 5 万、收 2 万 → 接口显示已收 4 万、回款率 40%（库里是对的 20%）。
             paid_imported = (sum((n.paid_amount for n in summary), Decimal("0")) if summary
-                             else _dec(getattr(c, "paid_amount", "")))
+                             else Decimal("0"))
         paid_manual = sum((n.paid_amount for n in manual
                            if not is_retention(getattr(n, "desc", ""))), Decimal("0"))
         _paid = paid_imported + paid_manual

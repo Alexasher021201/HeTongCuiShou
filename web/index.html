@@ -126,7 +126,7 @@
         </div>
         <!-- 「今日预警」卡已按用户要求整块删除（2026-10-15）；「合同概况」改为整幅一行 -->
         <div class="card" style="margin-top:12px">
-          <h3>合同概况<span class="hint">点击序号载入对话上下文（鼠标停住可看合同编号）；点表头 ▾ 逐列筛选</span></h3>
+          <h3>合同概况<span class="hint">双击序号可跳转到台账并定位到该合同；点表头 ▾ 逐列筛选</span></h3>
           <div class="row">
             <button class="btn" id="wbc-clear" type="button" disabled>清除全部筛选</button>
             <span class="muted" id="wbc-tip"></span>
@@ -327,6 +327,8 @@
           <h3 class="pool-head"><span class="pool-name" data-pool-title="0"
               title="列＝你导入那张表的表头（导入多少列就显示多少列）；点表头 ▾ 逐列筛选；金额/日期与文书对账以此为准"></span>
             <span class="pool-cnt" data-pool-cnt="0"></span>
+            <!-- 2026-12-11 用户口径：这里给一句操作提示（双击行看详情） -->
+            <span class="pool-hint">双击合同行可查看详细信息</span>
             <span class="pool-tools" data-pool-mgr>
               <button class="pool-more" id="pool-add-btn" data-pool-more="0" type="button" title="池设置">⋯</button>
               <div class="pmenu" data-pmenu="0">
@@ -1117,6 +1119,15 @@
         </div>
   </div>
 </div>
+<!-- 2026-12-14：前端分层第一批 —— 工具层先加载，app.js 依赖它们（顺序不能变） -->
+<script src="/lib/base.js"></script>
+<script src="/lib/overdue.js"></script>
+<script src="/lib/format.js"></script>
+<script src="/lib/columns.js"></script>
+<script src="/lib/queue-filter.js"></script>
+<script src="/lib/dashboard.js"></script>
+<script src="/lib/drafts.js"></script>
+<script src="/lib/settings.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

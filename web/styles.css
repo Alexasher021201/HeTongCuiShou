@@ -3290,3 +3290,6 @@ body:not(.caps-write)  [data-caps~="write"] { display: none !important; }
 .dl-rest { display: none; margin-top: 8px; }
 .dl-more.open .dl-rest { display: grid; }
 .dl-ft { margin-top: 10px; font-size: 12px; color: #6b7280; }
+
+/* 台账池头右侧的操作提示（2026-12-11）：双击行看详情 */
+.pool-head .pool-hint { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 10px; }

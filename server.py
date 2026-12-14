@@ -455,6 +455,10 @@ RO_READONLY_ALLOW = (
     # 行级可见性仍由 _visible_cids 保证：片区账号只能读自己片区的合同。
     "/api/edit_field_set",
     "/api/rm_edit_field_set",
+    # 2026-12-11：外部系统（HR 的 agent）走 MCP 接入 —— 只读身份调 /api/agent/mcp
+    # 原来直接 403（实测撞到）。MCP 的工具执行同样走 dispatch 的风险闸，
+    # 只读身份拿不到任何 L1/L2 工具，放行入口不会多给权限。
+    "/api/agent/mcp",
 )
 SCOPE_WRITE = "write"     # 需要写权限（只读身份不行）
 SCOPE_MANAGE = "manage"   # 超级管理员 / 企业管理员
@@ -866,8 +870,11 @@ class Handler(BaseHTTPRequestHandler):
     # 不需要登录就能访问的：登录页本身、登录/初始化接口、健康检查、静态资源。
     # 其余一律拦：API 返回 401（前端跳登录页），页面 302 到 /login。
     PUBLIC_PATHS = {"/login", "/login.html", "/api/login", "/api/setup",
-                    "/api/setup_state", "/api/logout", "/healthz"}
-    PUBLIC_PREFIX = ("/styles.css", "/app.js", "/vendor/", "/favicon",
+                    "/api/setup_state", "/api/logout", "/healthz",
+                    # 2026-12-11 企业微信登录：这两个必然发生在**登录之前**，必须公开；
+                    # 真正的门在回调里的 state 校验（一次性、10 分钟过期）。
+                    "/api/wx_login", "/api/wx_callback"}
+    PUBLIC_PREFIX = ("/styles.css", "/app.js", "/lib/", "/vendor/", "/favicon",
                      # 智能体独立页（2026-12-09）：静态页可以公开，但页面自己会先问 /api/me，
                      # 没登录直接跳 /login；所有数据接口仍然要会话。
                      "/agent")
@@ -977,6 +984,37 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, page.read_bytes(), "text/html; charset=utf-8")
         if u.path == "/api/setup_state":
             return self._send(200, {"ok": True, "needs_setup": auth.needs_setup()})
+        # ---- 企业微信登录（2026-12-11）：两次 302，必须自己写 Set-Cookie ----
+        #   GET /api/wx_login     → 302 到企业微信授权页（企微内静默授权 / 普通浏览器扫码）
+        #   GET /api/wx_callback  → code 换 userid → 对本地账号（没有就建，角色先给超管）→ 302 回首页
+        if u.path in ("/api/wx_login", "/api/wx_callback"):
+            import wx_login as WX
+            _wsec = str(self.headers.get("X-Forwarded-Proto", "")).strip().lower() == "https"
+            if not WX.enabled():
+                return self._send(302, b"", "text/plain", {"Location": "/login?wx=off"})
+            if u.path == "/api/wx_login":
+                _host = (self.headers.get("Host") or "").strip() or "htcs.szjzsz.com.cn"
+                _cb = "https://" + _host + "/api/wx_callback"
+                _ua = str(self.headers.get("User-Agent", "") or "").lower()
+                _inwx = "wxwork" in _ua                      # 企微客户端内 → 静默授权
+                return self._send(302, b"", "text/plain",
+                                  {"Location": WX.build_url(_cb, WX.new_state(), _inwx)})
+            _q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if not WX.check_state(_q.get("state") or ""):
+                return self._send(302, b"", "text/plain", {"Location": "/login?wx=state"})
+            try:
+                _who = WX.code_to_user(str(_q.get("code") or ""))
+                _usr = WX.ensure_user(_who["userid"], _who.get("name") or "")
+                _lg = auth.login_user(_usr)
+                if not _lg.ok:
+                    return self._send(302, b"", "text/plain", {"Location": "/login?wx=deny"})
+                return self._send(302, b"", "text/plain",
+                                  {"Location": "/",
+                                   "Set-Cookie": auth.cookie_header(_lg.token, secure=_wsec)})
+            except Exception as _e:
+                print(f"[warn] 企业微信登录失败: {_e}")
+                return self._send(302, b"", "text/plain", {"Location": "/login?wx=fail"})
+
         if u.path == "/api/me":
             info = self._login_info or {}
             role = info.get("role", "")
@@ -1044,6 +1082,9 @@ class Handler(BaseHTTPRequestHandler):
         if _f is not None and u.path.startswith("/styles.css"):
             return self._send(200, _f.read_bytes(), "text/css; charset=utf-8")
         if _f is not None and u.path.startswith("/app.js"):
+            return self._send(200, _f.read_bytes(), "application/javascript; charset=utf-8")
+        # 2026-12-14：前端分层后工具层放在 /lib/ 下（base / overdue / format）
+        if _f is not None and u.path.startswith("/lib/"):
             return self._send(200, _f.read_bytes(), "application/javascript; charset=utf-8")
         if _f is not None and u.path.startswith("/vendor/"):
             ctype = "application/javascript; charset=utf-8" if _f.suffix == ".js" \
@@ -1157,6 +1198,7 @@ class Handler(BaseHTTPRequestHandler):
             tok = auth.parse_cookie(self.headers.get("Cookie", "")).get(auth.COOKIE_NAME, "")
             auth.logout(tok)
             return self._send(200, {"ok": True}, headers={"Set-Cookie": auth.clear_cookie_header()})
+
 
         # 只读身份（领导）—— 除「标记通知已读 / 导出报表」外，写接口一律拒绝。
         # 放在分发之前：界面上藏了按钮，直接调接口也一样拦得住。

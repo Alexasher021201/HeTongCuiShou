@@ -119,6 +119,9 @@
   </div>
 
   <button class="btn primary" type="submit" id="login-btn">登录</button>
+  <!-- 2026-12-11：企业微信登录（企微内静默授权 / 普通浏览器扫码，由后端按 UA 分流） -->
+  <button class="btn" type="button" id="wx-login-btn"
+          style="width:100%;margin-top:10px">企业微信登录</button>
   <div class="login-err" id="login-err"></div>
   <div class="login-foot" id="login-foot">
     忘记密码请联系经营部管理员重置。系统不开放自助注册。
@@ -128,6 +131,26 @@
 <script>
 (function () {
   var IS_SETUP = false;
+  /* 2026-12-11 企业微信登录：按钮直接跳后端，由后端按 UA 决定静默授权还是扫码 */
+  (function () {
+    var b = document.getElementById("wx-login-btn");
+    if (b) b.addEventListener("click", function () {
+      b.disabled = true;
+      b.textContent = "正在跳转企业微信…";
+      location.href = "/api/wx_login";
+    });
+    var q = new URLSearchParams(location.search || "");
+    var wxErr = q.get("wx");
+    if (wxErr) {
+      var m = { off: "企业微信登录未启用（管理员还没配 CorpID/Secret）",
+                state: "授权已过期，请重新点「企业微信登录」",
+                deny: "你的账号已停用或所属企业已停用，请联系管理员",
+                fail: "企业微信登录失败，请重试或改用账号密码登录" }[wxErr] || "企业微信登录失败";
+      var el = document.getElementById("login-err");
+      if (el) el.textContent = m;
+      if (history.replaceState) history.replaceState(null, "", "/login");
+    }
+  })();
   var $ = function (s) { return document.querySelector(s); };
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {

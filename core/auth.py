@@ -111,6 +111,24 @@ def login(account: str, password: str, ledger_dir=None) -> LoginResult:
     return LoginResult(True, token=token, user=info)
 
 
+def login_user(user: dict) -> LoginResult:
+    """外部认证（企业微信等）**已确认身份**后，直接建会话 —— 不校验口令。
+
+    与 `login()` 的差别只有"密码校验"这一步，其余（停用判断、企业停用、会话结构、TTL）
+    完全同一条路径，避免两套登录逻辑慢慢漂移。
+    """
+    if str(user.get("status", "")) == U.ST_DISABLED:
+        return LoginResult(False, error="该账号已停用，请联系经营部管理员")
+    if _company_disabled(user.get("company_id")):
+        return LoginResult(False, error="所属企业已停用，请联系超级管理员")
+    token = secrets.token_urlsafe(32)
+    info = _session_of(user, _now() + SESSION_TTL)
+    with _lock:
+        _cleanup()
+        _sessions[token] = info
+    return LoginResult(True, token=token, user=info)
+
+
 def logout(token: str) -> None:
     with _lock:
         _sessions.pop(token or "", None)

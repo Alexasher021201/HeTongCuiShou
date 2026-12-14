@@ -1669,6 +1669,10 @@ def _import_table_locked(rows: list[list[str]], kind: str, source: str = "",
                     res["errors"].append(
                         f"第{i}行：片区「{_z0}」超过 32 字，已置为无片区，请核对是否选错列")
                     row["zone"] = ""
+            # 2026-12-11 用户口径：区与片区是**一对一**。源表只给了「所属片区」、没给「区」时，
+            # 用片区回填区 —— 否则台账「区」列是空的（实测导入后 zone=龙华区 而 district 空）。
+            if str(row.get("zone") or "").strip() and not str(row.get("district") or "").strip():
+                row["district"] = row["zone"]
             parsed.append((i, row))
 
         # 本表带「已回款金额」时视为「合同 + 收款」一体表：逐行顺带建/同步一个应收节点
