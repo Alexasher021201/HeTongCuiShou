@@ -4055,10 +4055,6 @@ async function locateContractRow(pool, cid, ref) {
  * 用户原来的台账状态不被破坏。
  * 池的判断优先用内部 id（两池编号会重，id 全局唯一）；今日待办的行只有编号，退化为按编号找。
  */
-/* ================= 删除合同（2026-12-09） =================
- * 系统此前没有删除入口（只能进库删）。这里做成正式按钮：检索 → 选中 → 二次确认 → 调接口。
- * 数据源与「台账修改」同一份（edSearchList/edSearchNorm），不另建一套检索规则。
- * 有收款的合同后端会拒绝，前端在这里先把"会连带删掉什么"说清楚。 */
 let DEL_PICK = null;          // 当前选中的合同对象
 
 function delPool() { return ($("#del-pool") || {}).value || LG_SCOPE || "ledger"; }
@@ -4363,6 +4359,9 @@ function nodeEditHtml(n, list) {
     + `<button type="button" class="btn mini" data-node-cancel="${esc(n.node_id)}">取消</button>`
     + `<span class="muted" data-node-etip></span></div></div>`;
 }
+
+/* ============ 删除合同已移到 web/lib/contract-ops.js（2026-12-14）============ */
+
 /* ===== 收款明细缓存（2026-11-12 节点改版）=====
  * 一个节点可挂多条收款；弹窗打开时按合同一次性拉全部明细，避免每节点一次请求。
  */
@@ -6073,14 +6072,6 @@ if ($("#lg-scope")) {
   $("#lg-scope").addEventListener("change", function () { lgSwitchScope(this.value); });
 }
 
-/* ---------------- 通用弹窗（2026-11-18） ----------------
- * 替代 prompt / alert：原生弹窗长得像十年前的网页，还无法在框内提示“为什么不能做”。
- * 用法：dlgAsk({title, msg, label, value, placeholder, warn, warnDanger,
- *               confirmText, danger, validate})
- *   返回 Promise<string|null>：确定→输入值（无输入框时返回 ""），取消→null。
- *   validate(v) 返回错误文案则不关闭，错误显示在框内。
- * 支持：Enter 提交、Esc 取消、点遮罩取消、打开即聚焦输入框。
- * 注意：这是**全局唯一**的弹窗实现，别再写第二套。 */
 function dlgAsk(opt) {
   const o = opt || {};
   const mask = $("#dlgMask");
@@ -6339,6 +6330,9 @@ async function loadActionsTable() {
     tfRender(F_AL);
   } catch (e) { toast("动作流水加载失败: " + e.message, "err"); }
 }
+
+
+/* ============ 通用弹窗已移到 web/lib/dialog.js（2026-12-14）============ */
 
 /* ---------------- 动作日志「删除模式」（2026-10-19 第三十五轮用户口径） ----------------
  * 用户原话：「加一个删除按钮在备注表头上面的空白处，点击删除按钮以后下面的列表就多一个
@@ -6827,6 +6821,9 @@ document.addEventListener("keydown", function (e) {
   zpPick(inp, v);
   inp.value = "";
 });
+
+
+/* ============ 片区选择器已移到 web/lib/dialog.js（2026-12-14）============ */
 
 /* ================= 新增登记：逐字段生成输入控件 ================= */
 /* 新增登记里的附件列（2026-12-01）：**先选文件、登记成功后再上传**。
@@ -7886,14 +7883,6 @@ if ($("#ed-fields")) $("#ed-fields").addEventListener("keydown", e => {
  * 2026-11-30：前端 `renderMsContractOptions()` 空守卫及其两处调用一并删除 ——
  * 页面上从来没有 `#ms-*` 元素，这个函数从改版起就是空转。 */
 
-/* ---------------- 一键导入本地数据（v1.1.1 多格式 · 批量/文件夹） ----------------
- * 支持 .xlsx / .xlsm / .xls / .csv / .txt / .tsv：文件读出为 base64 直传本机 server.py，
- * 由服务端解析（Excel 多工作表逐表自动识别数据类型；CSV/TSV 支持 UTF-8/GBK 与分隔符嗅探），
- * 数据不经第三方、不落盘。表头中英文别名自动映射；**纯追加导入**（不覆盖、不拦截、不跳过 ——
- * 每一行都新建一条，重新导入相同数据会再建一条、编号冲突自动顺延；异常字段按 0/留空照常进入）。
- * 批量：可选多个文件、选整个文件夹、或把文件/文件夹拖进虚线框 —— 前端逐个 POST /api/import，
- * 汇总每个文件的新增/跳过与工作表明细（服务端负责「纯追加 + 编号顺延」的判定）。
- * 优先级：已选文件队列 > 粘贴文本（编辑粘贴框会清空队列，切回文本模式）。 */
 const IMP_TEMPLATES = {
   contracts: "合同编号,项目名称,甲方全称,业主类型,合同金额,签订日期,验收合格日,项目现实进度,约定付款期限,逾期利率条款,争议解决,状态\n" +
     "HT-2026-001,某某监理合同,某某城投公司,PUBLIC_INST,860000,2025-06-01,2025-08-01,已完工有竣工报告,60,daily_5_per_10000,LITIGATION,ACTIVE\n" +
@@ -8213,6 +8202,9 @@ async function importQueue(ctx) {
     btn.disabled = false;
   }
 }
+
+/* ============ 一键导入同上（2026-12-14）============ */
+
 /* ---------------- 导入预演确认（2026-11-20） ----------------
  * 用户口径原话：「导入前先预演（只读不写库）→ 弹对照表（你的列名｜自动识别成什么｜下拉可改）
  * → 体检条显示必备字段（编号、名称、金额、验收日）对错 → 确认后才写库 → 记住映射，
@@ -8574,6 +8566,9 @@ $("#imp-submit").addEventListener("click", async () => {
   }
   await immPreview(kind, pool);
 });
+
+
+/* ============ 数据导入（一键导入 + 预演）已移到 web/lib/import.js（2026-12-14）============ */
 
 /* ============ 文书工作台已移到 web/lib/drafts.js（2026-12-14）============
  * 含 _draft / APP_INFO / loadAppInfo / loadDraftView / 草稿渲染与事件绑定。

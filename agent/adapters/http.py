@@ -49,10 +49,15 @@ def api_agent_tool(body: dict) -> dict:
         args = {}
     if not isinstance(args, dict):
         return {"ok": False, "error": "args 必须是对象"}
-    return dispatch.call(name, args,
-                         session=auth.get_request_user() or None,
-                         confirm=str(body.get("confirm_token") or ""),
-                         idem=str(body.get("idempotency_key") or ""))
+    from .. import audit
+    audit.set_source("agent-tool")
+    try:
+        return dispatch.call(name, args,
+                             session=auth.get_request_user() or None,
+                             confirm=str(body.get("confirm_token") or ""),
+                             idem=str(body.get("idempotency_key") or ""))
+    finally:
+        audit.clear_source()
 
 
 def api_agent_status() -> dict:
@@ -101,7 +106,12 @@ def api_agent_chat(body: dict) -> dict:
     if bool(body.get("stream")):
         return {"__stream__": _chat_stream(msg, **common),
                 "ctype": "application/x-ndjson; charset=utf-8"}
-    return orchestrator.run(msg, **common)
+    from .. import audit
+    audit.set_source("agent-chat")
+    try:
+        return orchestrator.run(msg, **common)
+    finally:
+        audit.clear_source()
 
 
 # 心跳间隔 / 单次问答的总时限（秒）。模型正常 3~10 秒；15 秒一次心跳足够顶住
@@ -118,9 +128,13 @@ def _chat_stream(msg: str, **kw):
     注意 `auth._ctx` 是 threading.local —— 身份由 `session=...` 显式传入，
     dispatch 执行前会自己 set，所以换线程不会串身份。
     """
+    import contextvars
     import queue
     import threading
 
+    from .. import audit
+    # 来源＝界面/AI 面板；工作线程用 copy_context 继承（threading.local 带不过去）
+    audit.set_source("agent-chat")
     q: queue.Queue = queue.Queue()
 
     def work():
@@ -131,7 +145,8 @@ def _chat_stream(msg: str, **kw):
         q.put({"type": "final", "data": r})
         q.put(None)
 
-    threading.Thread(target=work, daemon=True, name="agent-chat").start()
+    _ctx = contextvars.copy_context()
+    threading.Thread(target=_ctx.run, args=(work,), daemon=True, name="agent-chat").start()
     yield {"type": "start"}
     # 2026-12-10 线上「卡住」：原来这里 q.get() **无限等**，而模型一卡就谁都不说话 ——
     # 客户端拿到一条不动的流，隔着 nginx 还会被空闲超时静默掐断，界面永远停在"正在理解"。
@@ -153,6 +168,7 @@ def _chat_stream(msg: str, **kw):
         if evt is None:
             break
         yield evt
+    audit.clear_source()
 
 
 def api_agent_confirm(body: dict) -> dict:
@@ -174,8 +190,22 @@ def api_agent_mcp(body: dict) -> dict:
     身份来自 `_auth_boot`（Cookie 或 X-HTCS-Agent-Token），所以远程客户端
     只要带令牌，能力与 stdio 完全一致。
     """
-    resp = _mcp.handle(body, session=auth.get_request_user() or None)
+    from .. import audit
+    audit.set_source("mcp")
+    try:
+        resp = _mcp.handle(body, session=auth.get_request_user() or None)
+    finally:
+        audit.clear_source()
     if resp is None:
-        # 通知不需要回；HTTP 语义下仍需给个 2xx，这里回空结果让调用方不报错
-        return {"jsonrpc": "2.0", "id": None, "result": {}}
+        # 通知（notifications/initialized 等）：MCP 规范要求 202 Accepted + 空正文，
+        # **不能**回 JSON-RPC 对象（以前回 {"id": null, "result": {}}，严格客户端会报错）。
+        return {"__accepted__": True}
     return resp
+
+
+# ---- A2A 门面（2026-12-15）：实现放 a2a.py，这里只是让 server 的 import 一处收口 ----
+from .a2a import agent_card as _a2a_card, api_a2a  # noqa: E402
+
+
+def api_a2a_card(base_url: str = "") -> dict:
+    return _a2a_card(base_url)

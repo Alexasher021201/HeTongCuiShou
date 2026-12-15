@@ -346,3 +346,24 @@ CREATE TABLE IF NOT EXISTS agent_token (
   UNIQUE KEY uk_agent_token_hash (token_hash),
   KEY idx_agent_token_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 2026-12-15 A2A 任务表：HR 助手平台的 agent 通过 A2A 委托任务时的留痕与状态。
+-- 为什么落库：A2A 的 tasks/get 要能查历史；input-required（等人确认）后要能按 task 续跑；
+-- 别人问"这条谁调的、改了没"必须查得到（服务账号 + operator_id）。
+CREATE TABLE IF NOT EXISTS a2a_task (
+  id            VARCHAR(40)  NOT NULL COMMENT '任务 id（t-xxxxx）',
+  context_id    VARCHAR(60)  DEFAULT NULL COMMENT '会话上下文（多轮用）',
+  caller        VARCHAR(80)  DEFAULT NULL COMMENT '调用方标识（令牌 label / 系统名）',
+  operator_id   VARCHAR(80)  DEFAULT NULL COMMENT '调用方操作人（HR 员工 id），审计用',
+  state         VARCHAR(20)  NOT NULL COMMENT 'completed / input-required / failed / canceled',
+  message       TEXT         COMMENT '用户原话',
+  result_text   MEDIUMTEXT   COMMENT '最终回答文本',
+  result_json  MEDIUMTEXT    COMMENT '附加结果（rows / detail / file）',
+  confirm_token VARCHAR(80)  DEFAULT NULL COMMENT 'input-required 时待确认的票据',
+  pending_json MEDIUMTEXT    COMMENT '待确认的改动内容（给 HR 界面展示）',
+  created_at    DATETIME     DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_a2a_ctx (context_id),
+  KEY idx_a2a_state (state)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

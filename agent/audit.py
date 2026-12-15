@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import time
@@ -18,6 +19,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "runtime" / "agent_audit.jsonl"
 _PREVIEW_MAX = 300
+
+# 调用来源（2026-12-15）：界面点的 / A2A（HR 的 agent）/ MCP / agent-chat / agent-tool。
+# 用 contextvars 而不是 threading.local —— 流式问答的编排器跑在工作线程里，
+# copy_context() 能把来源一起带过去，threading.local 带不过去。
+_SRC = contextvars.ContextVar("htcs_audit_source", default="web")
+_OP = contextvars.ContextVar("htcs_audit_operator", default="")
+
+
+def set_source(source: str = "web", operator: str = "") -> None:
+    """设当前请求的调用来源与操作人（A2A 的 operator_id 等）。"""
+    _SRC.set(str(source or "web"))
+    _OP.set(str(operator or ""))
+
+
+def clear_source() -> None:
+    _SRC.set("web")
+    _OP.set("")
 
 
 def args_hash(args: dict) -> str:
@@ -56,6 +74,10 @@ def write(*, tool: str, risk: str, session: dict, args: dict, result: dict,
         "ms": int(ms),
         "replayed": bool(replayed),
         "note": note,
+        # 2026-12-15：谁调的这个工具。界面上点出来的是 "agent-chat"；
+        # HR 助手平台走 A2A 的是 "a2a"；MCP 是 "mcp"。operator 是对方系统的员工 id（有则记）。
+        "source": _SRC.get(),
+        "operator": _OP.get(),
     }
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)

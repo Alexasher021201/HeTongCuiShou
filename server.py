@@ -46,7 +46,7 @@ from agent import registry as _agent_registry           # noqa: E402  工具注�
 from agent.tools.export import api_agent_file  # noqa: E402  导出件下载
 from agent.adapters.http import (api_agent_chat, api_agent_confirm,  # noqa: E402
                                  api_agent_mcp, api_agent_status,
-                                 api_agent_tool, api_agent_tools)
+                                 api_agent_tool, api_agent_tools, api_a2a, api_a2a_card)
 import notices as N
 import company_requests as CQ                                 # noqa: E402  删企业申请（2026-11-10）
 import audit_log as AL                                       # noqa: E402  操作日志（2026-11-10）
@@ -459,7 +459,13 @@ RO_READONLY_ALLOW = (
     # 原来直接 403（实测撞到）。MCP 的工具执行同样走 dispatch 的风险闸，
     # 只读身份拿不到任何 L1/L2 工具，放行入口不会多给权限。
     "/api/agent/mcp",
+    # 2026-12-15：A2A 入口。B 级权限（片区经理）令牌走这里；工具执行同样受 dispatch 的风险闸，
+    # 且 A2A 对写操作还有"白名单自动 + 敏感人工"一层（agent/adapters/a2a.py）。
+    "/api/a2a",
 )
+# 限流覆盖的智能体入口（按账号令牌桶 + 日配额，见 core/agent_rate.py）。
+AGENT_RATE_PATHS = {"/api/a2a", "/api/agent/mcp", "/api/agent/chat", "/api/agent/tool"}
+
 SCOPE_WRITE = "write"     # 需要写权限（只读身份不行）
 SCOPE_MANAGE = "manage"   # 超级管理员 / 企业管理员
 SCOPE_SUPER = "super"     # 仅超级管理员
@@ -576,6 +582,8 @@ ROUTES_POST = {
     "/api/agent/chat": (SCOPE_LOGIN, lambda b: api_agent_chat(b)),
     # MCP over HTTP（stateless）：收一段 JSON-RPC 回一段，与 stdio 同一 handle()。
     "/api/agent/mcp": (SCOPE_LOGIN, lambda b: api_agent_mcp(b)),
+    # A2A 门面（2026-12-15）：HR 助手平台的 agent 委托"整件事"（message/send、tasks/get、cancel）
+    "/api/a2a": (SCOPE_LOGIN, lambda b: api_a2a(b)),
     # 页面确认按钮（2026-12-09）：凭票据执行，参数取自服务端存的，不回传、不经模型。
     "/api/agent/confirm": (SCOPE_LOGIN, lambda b: api_agent_confirm(b)),
     "/api/settings": (SCOPE_SUPER, lambda b: {"ok": True, "config": _masked(save_cfg(b))}),
@@ -608,6 +616,10 @@ ROUTES_GET = {
     # healthz 带上**进程启动时间**。用户报「我导出的和你导出的不一样」，
     # 根因是改了 server.py 但 python 进程没重启（实测：进程 10:47 启动、代码 11:39 修改，
     # 跑的仍是改到一半的版本）。版本号看不出这个（同一个 1.2.15），启动时间能。
+    # A2A 能力发现（2026-12-15）：公开可读（里面没有任何业务数据，只是"我能做什么"）。
+    "/.well-known/agent-card.json": (
+        SCOPE_PUBLIC,
+        lambda q: api_a2a_card(("https://" + q["_host"]) if q.get("_host") else "")),
     "/healthz": (SCOPE_PUBLIC, lambda q: {"ok": True, "app": "合同催收管理系统",
                                           "version": APP_VERSION,
                                           "started_at": APP_STARTED_AT}),
@@ -875,6 +887,9 @@ class Handler(BaseHTTPRequestHandler):
                     # 真正的门在回调里的 state 校验（一次性、10 分钟过期）。
                     "/api/wx_login", "/api/wx_callback"}
     PUBLIC_PREFIX = ("/styles.css", "/app.js", "/lib/", "/vendor/", "/favicon",
+                     # A2A 能力发现（2026-12-15）：Agent Card 必须免登录可读 ——
+                     # 别的 agent 是"先发现、拿到鉴权方式、再带令牌调"；里面没有任何业务数据。
+                     "/.well-known/",
                      # 智能体独立页（2026-12-09）：静态页可以公开，但页面自己会先问 /api/me，
                      # 没登录直接跳 /login；所有数据接口仍然要会话。
                      "/agent")
@@ -1143,6 +1158,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ROUTES_GET:
             try:
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
+                q["_host"] = self.headers.get("Host", "")   # agent card 要拼绝对 url
                 _r = ROUTES_GET[u.path][1](q)
                 # 文件下载（2026-10-30 导出报表）：payload 是 {"__file": bytes, "filename": ...}
                 if isinstance(_r, dict) and "__file" in _r:
@@ -1210,6 +1226,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"ok": False,
                                     "error": f"当前身份「{_cn}」为只读：只能查看和导出，不能修改、创建或删除"})
 
+        # 智能体入口限流（2026-12-15）：MCP / A2A / chat / tool 是外部系统在调，
+        # 对方循环重试或模型转圈会把模型与库拖垮 —— 这里按账号做令牌桶 + 日配额。
+        # 只限这几个入口：普通界面接口不受影响。
+        if u.path in AGENT_RATE_PATHS:
+            import agent_rate as _AR
+            _uid = str((self._login_info or {}).get("user_id") or "") \
+                or str(self.client_address[0] if self.client_address else "ip")
+            _okr, _info = _AR.check(_uid)
+            if not _okr:
+                return self._send(429, {"ok": False,
+                                        "error": ("请求太频繁，已限流"
+                                                  + ("（今日额度用完）" if _info.get("scope") == "daily" else "")),
+                                        "retry_after": _info.get("retry_after")},
+                                  headers={"Retry-After": str(_info.get("retry_after") or 5)})
+
         if u.path not in ROUTES_POST:
             return self._send(404, {"error": "not found"})
         try:
@@ -1245,6 +1276,14 @@ class Handler(BaseHTTPRequestHandler):
             # 智能体一次问答 3–8 步、十几秒，阻塞式只有白屏。
             if isinstance(_r, dict) and "__stream__" in _r:
                 return self._send_stream(_r["__stream__"], _r.get("ctype"))
+            # 202 Accepted、无正文（MCP spec：通知类请求**不许**回 JSON-RPC 响应）。
+            # 之前给通知回了个 {"id": null, "result": {}}，严格客户端会当成"未知响应"报错。
+            if isinstance(_r, dict) and _r.get("__accepted__"):
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
             return self._send(200, _r)
         except Exception as e:
             return self._send(500, {"ok": False, "error": f"{type(e).__name__}: {e}"})
