@@ -139,5 +139,26 @@
     ],
     "expect_detail": true,
     "no_rows": true
+  },
+  {
+    "name": "只问总数不列表",
+    "why": "2026-12-16 用户口径：问「多少份逾期/在管」只要数字，不许把 20 行合同清单当回答；台账没有的口径（在管）不许自己套总数",
+    "message": "润达池有多少份逾期合同，多少份在管合同",
+    "must_call": [
+      "overview"
+    ],
+    "no_rows": true,
+    "text_has_any": [
+      "21"
+    ]
+  },
+  {
+    "name": "指定条数只画 N 行",
+    "why": "用户要 5 条就别画 20 条（原来 schema/接口/画表三层都卡死 20）",
+    "message": "润达池任意给我 5 条合同",
+    "must_call": [
+      "ledger_list"
+    ],
+    "rows_eq": 5
   }
 ]

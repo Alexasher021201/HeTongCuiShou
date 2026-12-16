@@ -102,6 +102,8 @@ def _judge(case: dict, got: dict) -> list[str]:
         bad.append("没推合同详情卡（detail 事件）")
     if case.get("no_rows") and got["rows"]:
         bad.append(f"问单份合同时又推了 {got['rows']} 行表格（用户只要这一份）")
+    if case.get("rows_eq") is not None and got["rows"] != int(case["rows_eq"]):
+        bad.append(f"表格行数 {got['rows']} ≠ 用户要的 {case['rows_eq']} 条（2026-12-16 用户口径：要 N 条就给 N 条）")
     if case.get("min_rows") and got["rows"] < int(case["min_rows"]):
         bad.append(f"表格行数 {got['rows']} < {case['min_rows']}（界面会空着）")
     if case.get("expect_file") and not got["files"]:

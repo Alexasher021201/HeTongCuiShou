@@ -174,8 +174,12 @@ def main(argv: list[str]) -> int:
         if a.cookie:
             name, _, val = a.cookie.partition("=")
             c.call("Network.enable")
+            # 域名跟着 URL 走（原来写死 127.0.0.1，测线上域名时 cookie 根本不生效 → 页面被踢回登录）
+            from urllib.parse import urlparse as _up
+            _host = _up(a.url).hostname or "127.0.0.1"
             c.call("Network.setCookie", {"name": name, "value": val,
-                                         "domain": "127.0.0.1", "path": "/"})
+                                         "domain": _host, "path": "/",
+                                         "secure": a.url.startswith("https")})
         c.call("Page.navigate", {"url": a.url})
         time.sleep(a.wait)
 

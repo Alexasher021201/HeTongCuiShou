@@ -48,8 +48,20 @@ def _pools(args: dict) -> dict:
     tags=("base", "stats"),
 )
 def _overview(args: dict) -> dict:
+    """首页 KPI 的**汇总字段**——不给 contracts / alerts 两个长列表。
+
+    2026-12-16 线上实测：原来的 overview 把首页自用的全量 contracts（500+）和
+    alerts（300+）一并交出去，造成两个事故：
+      ① 问「有多少份逾期合同」时，_trim_for_model 把 contracts 截成 20 行交给模型，
+         模型照着列了 10 几个合同编号——用户只要总数；
+      ② 登记合同前模型调 overview "看片区写法"，界面按 contracts 又画了 20 行表。
+    要列表有 ledger_list / alerts 工具，overview 只该回答"多少"。
+    """
     from api.dashboard import api_overview
-    return api_overview({"scope": args.get("scope") or "all"})
+    r = api_overview({"scope": args.get("scope") or "all"})
+    if isinstance(r, dict):
+        r = {k: v for k, v in r.items() if k not in ("contracts", "alerts")}
+    return r
 
 
 @tool(
@@ -79,7 +91,9 @@ def _overview(args: dict) -> dict:
                              "description": "项目状态（如 已完成 / 在建），精确或归类匹配"},
                 "page": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 1,
                          "description": "页码，从 1 开始；默认 1（必须分页，否则筛选不生效）"},
-                "limit": {"type": "integer", "minimum": 20, "maximum": 500, "default": 100},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100,
+                          "description": "返回条数。**用户明确说要 N 条/前 N 个就传 N**（界面表格按返回行数画，"
+                                         "最多展示 20 条）；不传默认 100（界面仍只画前 20）。"},
                 "sort": {"type": "string", "enum": ["contract_id", "name", "amount", "paid",
                                                    "sign_date", "seq"],
                          "description": "排序字段；不传按台账原始顺序"},
@@ -93,14 +107,30 @@ def _ledger_list(args: dict) -> dict:
     from api.contracts import _api_contracts, api_pool_contracts_any
     q = {k: v for k, v in args.items() if v not in (None, "")}
     pool = str(q.get("pool") or "").strip()
+    # 2026-12-16 用户口径「问 5/10/15 条总是画 20 条」：接口两处分页都把 limit 抬到 max(20,·)，
+    # 所以用户要的 N<20 在这里自己切片（接口仍按 20 取，保证 total/排序与台账一致）。
+    try:
+        _want = int(q.get("limit")) if q.get("limit") is not None else 0
+    except Exception:
+        _want = 0
+    q_call = dict(q)
+    if 0 < _want < 20:
+        q_call["limit"] = 20
     # 润达池（含不传 pool）走既有分页实现 —— 那里 q/zone/progress/排序全生效。
     if not pool or pool == "ledger":
-        q.pop("pool", None)
-        return _api_contracts(q)
-    # 其它池：`api_pool_contracts_any` 只认 q，不认 zone/progress，也不分页。
-    # 这里按**台账同一套规则**补上（片区精确、状态精确或归类、编号/名称/业主模糊），
-    # 再切片。规则逐字对齐 `_api_contracts` 的分页分支，并用 parity 证明两边结果相等。
-    return _pool_page(api_pool_contracts_any({"pool": pool}), q)
+        q_call.pop("pool", None)
+        res = _api_contracts(q_call)
+    else:
+        # 其它池：`api_pool_contracts_any` 只认 q，不认 zone/progress，也不分页。
+        # 这里按**台账同一套规则**补上（片区精确、状态精确或归类、编号/名称/业主模糊），
+        # 再切片。规则逐字对齐 `_api_contracts` 的分页分支，并用 parity 证明两边结果相等。
+        res = _pool_page(api_pool_contracts_any({"pool": pool}), q_call)
+    if 0 < _want < 20 and isinstance(res, dict) and isinstance(res.get("contracts"), list) \
+            and len(res["contracts"]) > _want:
+        res = dict(res)
+        res["contracts"] = res["contracts"][:_want]
+        res["limit"] = _want
+    return res
 
 
 def _pool_page(base: dict, q: dict) -> dict:
@@ -300,14 +330,24 @@ def _contract_search(args: dict) -> dict:
           "⚠️ 告警 ≠ 逾期：告警是各类风险提示，逾期专指欠款满两年。别混着说。"),
     schema={"type": "object",
             "properties": {"scope": {"type": "string", "enum": ["all", "ledger", "main"],
-                                     "default": "all"}},
+                                     "default": "all"},
+                           "limit": {"type": "integer", "minimum": 1, "maximum": 500,
+                                     "description": "返回条数。用户明确要 N 条就传 N；不传=全部"}},
             "required": []},
     scope=_SCOPE_LOGIN, risk=RISK_READ, route=("GET", "/api/alerts"),
     tags=("stats",),
 )
 def _alerts(args: dict) -> dict:
     from api.dashboard import alerts_dicts
-    return {"alerts": alerts_dicts(args.get("scope") or "all")}
+    rows = alerts_dicts(args.get("scope") or "all")
+    total = len(rows)
+    try:
+        lim = int(args.get("limit")) if args.get("limit") is not None else 0
+    except Exception:
+        lim = 0
+    if 0 < lim < len(rows):
+        rows = rows[:lim]
+    return {"alerts": rows, "total": total}
 
 
 @tool(
